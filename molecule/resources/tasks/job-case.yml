@@ -2,23 +2,33 @@
 # role: quadlet
 # file: molecule/resources/tasks/job-case.yml
 
-- name: Invoke the job while EuroOffice is stopped, then explicitly start its container
+- name: Invoke the job while EuroOffice is stopped
   become: true
   become_user: quadlet_vikunja
   ansible.builtin.systemd_service:
-    name: "{{ __quadlet_unit }}.service"
+    name: eurooffice-logrotate.service
     scope: user
     state: started
-  loop:
-    - eurooffice-logrotate
-    - eurooffice
-  loop_control:
-    loop_var: __quadlet_unit
-  register: __quadlet_job_starts
+
+- name: Start the EuroOffice container with failure diagnostics
+  block:
+    - name: Start the EuroOffice container
+      become: true
+      become_user: quadlet_vikunja
+      ansible.builtin.systemd_service:
+        name: eurooffice.service
+        scope: user
+        state: started
+      register: __quadlet_eurooffice_start
+  rescue:
+    - name: Report the failed EuroOffice start
+      ansible.builtin.import_tasks: failed-unit-journal.yml
+      vars:
+        __quadlet_journal_unit: eurooffice.service
 
 - name: Verify the first job invocation did not start the container
   ansible.builtin.assert:
-    that: __quadlet_job_starts.results[1] is changed
+    that: __quadlet_eurooffice_start is changed
     quiet: true
 
 - name: Write a sample to the log managed by EuroOffice

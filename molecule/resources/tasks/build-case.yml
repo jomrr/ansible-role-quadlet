@@ -30,29 +30,10 @@
         XDG_RUNTIME_DIR: /run/user/901
         DBUS_SESSION_BUS_ADDRESS: unix:path=/run/user/901/bus
   rescue:
-    # Read as root: ephemeral test containers need not have persistent user journals.
-    - name: "QUADLET | Read failed image build journal"
-      become: true
-      become_user: root
-      ansible.builtin.command:
-        argv:
-          - journalctl
-          - --boot
-          - --no-pager
-          - --output=short-precise
-          - --lines=100
-          - _SYSTEMD_USER_UNIT=vaultwarden-build.service
-          - "+"
-          - USER_UNIT=vaultwarden-build.service
-      register: __quadlet_build_journal
-      changed_when: false
-
-    - name: "QUADLET | Report image build failure with journal"
-      ansible.builtin.fail:
-        msg: |
-          {{ ansible_failed_result.msg }}
-          Journal for vaultwarden-build.service:
-          {{ __quadlet_build_journal.stdout }}
+    - name: "QUADLET | Report the failed image build"
+      ansible.builtin.import_tasks: failed-unit-journal.yml
+      vars:
+        __quadlet_journal_unit: vaultwarden-build.service
 
 - name: "QUADLET | Inspect built image"
   become: true

@@ -1,0 +1,29 @@
+---
+# role: quadlet
+# file: molecule/resources/tasks/failed-unit-journal.yml
+
+# Read as root: ephemeral test containers need not have persistent user journals.
+- name: Read the failed user service's journal
+  become: true
+  become_user: root
+  ansible.builtin.command:
+    argv:
+      - journalctl
+      - --boot
+      - --no-pager
+      - --output=short-precise
+      - --lines=100
+      - "_SYSTEMD_USER_UNIT={{ __quadlet_journal_unit }}"
+      - "+"
+      - "USER_UNIT={{ __quadlet_journal_unit }}"
+  register: __quadlet_unit_journal
+  changed_when: false
+  failed_when: false  # Preserve the original start failure even if the journal is unavailable.
+
+- name: Report the original start failure and journal
+  ansible.builtin.fail:
+    msg: |
+      {{ ansible_failed_result.msg }}
+      Journal for {{ __quadlet_journal_unit }}:
+      {{ __quadlet_unit_journal.stdout }}
+      {{ __quadlet_unit_journal.stderr }}
