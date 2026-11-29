@@ -277,10 +277,10 @@
       loop_control:
         loop_var: __quadlet_build_revision
 
-    # Exercise the same 1 GiB application image once; check timer state on every platform.
+    # Only Fedora pulls the application image; every platform verifies the job units and timer state.
     - name: Exercise the packaged EuroOffice logrotate rule
       ansible.builtin.import_tasks: ../tasks/job-case.yml
-      when: inventory_hostname == ansible_play_hosts_all[0]
+      when: ansible_facts.distribution == 'Fedora'
       environment:
         XDG_RUNTIME_DIR: /run/user/901
         DBUS_SESSION_BUS_ADDRESS: unix:path=/run/user/901/bus
@@ -307,6 +307,8 @@
             - vikunja.service
             - vaultwarden.service
             - eurooffice.service
+            - eurooffice-logrotate.service
+            - eurooffice-logrotate.timer
             - vaultwarden-build.service
             - vaultwarden-build.timer
             - external-build.service

@@ -144,11 +144,12 @@ provisioner:
                 container_name: "documentserver"
                 container_options:
                   Entrypoint: "/usr/bin/sleep"
-                  PodmanArgs: "--uts=host --pid=host"
+                  PodmanArgs: "--uts=host"
                 exec: "infinity"
                 networks:
                   - "none"
                 tmpfs:
+                  - "/proc:ro,notmpcopyup"
                   - "/sys:ro,notmpcopyup"
                   - "/sys/fs/cgroup:ro,notmpcopyup"
                   - "/dev/pts:ro,notmpcopyup"
