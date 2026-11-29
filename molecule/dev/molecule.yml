@@ -67,6 +67,8 @@ provisioner:
           - name: "quadlet_vikunja"
             uid: 901
             containers_conf:
+              containers:
+                default_sysctls: []
               engine:
                 healthcheck_events: false
             builds:
@@ -137,13 +139,38 @@ provisioner:
                 install_options:
                   WantedBy: "default.target"
                 state: "created"
-              - name: "vaultwarden-disabled"
-                image: "localhost/vaultwarden:test"
-                environment_file: "/srv/containers/vaultwarden-disabled/env/container.env"
+              - name: "eurooffice"
+                image: "ghcr.io/euro-office/documentserver@sha256:0f19cb676d48f85b826e199ac9e773ea12130f7d32bfc9a45e86aea320441b8a"
+                container_name: "documentserver"
+                container_options:
+                  Entrypoint: "/usr/bin/sleep"
+                  PodmanArgs: "--uts=host"
+                exec: "infinity"
+                networks:
+                  - "none"
+                tmpfs:
+                  - "/proc:ro,notmpcopyup"
+                  - "/sys:ro,notmpcopyup"
+                  - "/sys/fs/cgroup:ro,notmpcopyup"
+                  - "/dev/pts:ro,notmpcopyup"
+                  - "/var/log/euro-office/documentserver:rw,mode=0755"
+                environment_file: "/srv/containers/eurooffice/env/container.env"
                 secrets: []
                 auto_update: "disabled"
                 enabled: false
                 state: "created"
+                restart_policy: "no"
+                service_options:
+                  TimeoutStartSec: "10min"
+                jobs:
+                  - name: "logrotate"
+                    command:
+                      - "/usr/sbin/logrotate"
+                      - "--force"
+                      - "--state"
+                      - "/tmp/logrotate $$HOME %n.state"
+                      - "/etc/euro-office/documentserver/logrotate/ds.conf"
+                    on_calendar: "2099-01-01 00:00:00"
           - "{{ __quadlet_restart_test_user }}"
   log: true
   playbooks:

@@ -1,0 +1,62 @@
+---
+# role: quadlet
+# file: molecule/resources/tasks/job-case.yml
+
+- name: Invoke the job while EuroOffice is stopped, then explicitly start its container
+  become: true
+  become_user: quadlet_vikunja
+  ansible.builtin.systemd_service:
+    name: "{{ __quadlet_unit }}.service"
+    scope: user
+    state: started
+  loop:
+    - eurooffice-logrotate
+    - eurooffice
+  loop_control:
+    loop_var: __quadlet_unit
+  register: __quadlet_job_starts
+
+- name: Verify the first job invocation did not start the container
+  ansible.builtin.assert:
+    that: __quadlet_job_starts.results[1] is changed
+    quiet: true
+
+- name: Write a sample to the log managed by EuroOffice
+  become: true
+  become_user: quadlet_vikunja
+  containers.podman.podman_container_exec:
+    name: documentserver
+    argv:
+      - /bin/sh
+      - -ec
+      - |
+        cd /var/log/euro-office/documentserver
+        echo molecule-log-entry > nginx.error.log
+  register: __quadlet_sample
+  failed_when: __quadlet_sample.rc != 0
+
+- name: Run EuroOffice log rotation through its oneshot service
+  become: true
+  become_user: quadlet_vikunja
+  ansible.builtin.systemd_service:
+    name: eurooffice-logrotate.service
+    scope: user
+    state: started
+
+- name: Verify the state file, truncated source and rotated log contents inside EuroOffice
+  become: true
+  become_user: quadlet_vikunja
+  containers.podman.podman_container_exec:
+    name: documentserver
+    argv:
+      - /bin/sh
+      - -ec
+      - |
+        cd /var/log/euro-office/documentserver
+        test -f nginx.error.log
+        test ! -s nginx.error.log
+        grep -Fxq molecule-log-entry nginx.error.log-*
+        find /tmp -maxdepth 1 -type f -size +0c -name 'logrotate *.state' -printf '%f\n'
+  changed_when: false
+  register: __quadlet_marker
+  failed_when: __quadlet_marker.rc != 0 or 'logrotate $HOME %n.state' not in __quadlet_marker.stdout_lines

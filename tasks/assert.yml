@@ -2,6 +2,46 @@
 # role: quadlet
 # file: tasks/assert.yml
 
+- name: "assert | Validate job unit names and arguments"
+  ansible.builtin.assert:
+    that:
+      - __quadlet_job.name is match('^[A-Za-z0-9:_.-]+\Z')
+      - __quadlet_job.unit is match('^[A-Za-z0-9:_.-]{1,247}\Z')
+      - __quadlet_jobs | selectattr('unit', 'equalto', __quadlet_job.unit) | list | length == 1
+      - __quadlet_job.unit not in __quadlet_other_units
+      - __quadlet_job.command is not string and __quadlet_job.command | length > 0
+      - __quadlet_job.command | select('string') | list == __quadlet_job.command
+      - __quadlet_job.command[0] | length > 0
+      - __quadlet_job.command | select('search', '\x00') | list | length == 0
+      - __quadlet_job.on_calendar | default('daily') is not search('[\r\n\x00]')
+    quiet: true
+    fail_msg: >-
+      Invalid jobs[] entry {{ __quadlet_job.unit }}: check the failed property above.
+      Unit names must be valid and unique among this user's managed units; command must start with an executable.
+  vars:
+    __quadlet_other_units: >-
+      {{ ['podman-auto-update', 'podman-image-prune']
+         + (__quadlet_user.containers | default([]) | map(attribute='name') | list)
+         + (__quadlet_user.builds | default([]) | map(attribute='name') | map('regex_replace', '$', '-build') | list)
+         + (__quadlet_user.pods | default([]) | selectattr('service_name', 'defined') | map(attribute='service_name') | list)
+         + (__quadlet_user.pods | default([]) | rejectattr('service_name', 'defined') | map(attribute='name') | map('regex_replace', '$', '-pod') | list) }}
+  loop: "{{ __quadlet_jobs }}"
+  loop_control:
+    loop_var: __quadlet_job
+    label: "{{ __quadlet_job.unit }}"
+
+- name: "assert | Validate job on_calendar with the target systemd parser"
+  ansible.builtin.command:
+    argv: [systemd-analyze, calendar, --, "{{ __quadlet_calendar }}"]
+    expand_argument_vars: false
+  check_mode: false
+  changed_when: false
+  register: __quadlet_calendar_check
+  failed_when: __quadlet_calendar_check.rc != 0
+  loop: "{{ __quadlet_jobs | selectattr('on_calendar', 'defined') | map(attribute='on_calendar') | unique(case_sensitive=true) }}"
+  loop_control:
+    loop_var: __quadlet_calendar
+
 - name: "QUADLET | Validate build names and Containerfile paths"
   ansible.builtin.assert:
     that:

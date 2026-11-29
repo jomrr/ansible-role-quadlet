@@ -1,0 +1,11 @@
+{{ ansible_managed | comment(prefix_count=0, postfix_count=0) }}
+# file: {{ template_destpath }}
+
+[Unit]
+Description=Run container job {{ __quadlet_job.unit }}
+
+[Service]
+Type=oneshot
+ExecCondition=:/bin/sh -c 'id=$(/usr/bin/podman ps -q --filter status=running --filter "$1") || exit 255; test -n "$id"' \
+    sh {{ ('name=^' ~ (__quadlet_job.target | regex_escape) ~ '$') | to_json(ensure_ascii=false) | replace('%', '%%') }}
+ExecStart=:/usr/bin/podman exec -- {{ ([__quadlet_job.target] + __quadlet_job.command) | map('to_json', ensure_ascii=false) | join(' ') | replace('%', '%%') }}

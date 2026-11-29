@@ -137,7 +137,7 @@
             - AutoUpdate=local
             - HealthCmd=/bin/true
             - WantedBy=default.target
-        - path: /etc/containers/systemd/users/901/vaultwarden-disabled.container
+        - path: /etc/containers/systemd/users/901/eurooffice.container
           lines:
             - AutoUpdate=disabled
         - path: /var/lib/quadlet_vikunja/.config/systemd/user/vaultwarden-build.timer
@@ -252,6 +252,9 @@
         - name: vaultwarden-build.timer
           active: active
           enabled: enabled
+        - name: eurooffice-logrotate.timer
+          active: active
+          enabled: enabled
       loop_control:
         loop_var: __quadlet_timer
         label: "{{ __quadlet_timer.name }}"
@@ -274,6 +277,14 @@
       loop_control:
         loop_var: __quadlet_build_revision
 
+    # Exercise the same 1 GiB application image once; check timer state on every platform.
+    - name: Exercise the packaged EuroOffice logrotate rule
+      ansible.builtin.import_tasks: ../tasks/job-case.yml
+      when: inventory_hostname == ansible_play_hosts_all[0]
+      environment:
+        XDG_RUNTIME_DIR: /run/user/901
+        DBUS_SESSION_BUS_ADDRESS: unix:path=/run/user/901/bus
+
     - name: "QUADLET | Verify deployment restart behavior"
       ansible.builtin.import_tasks: ../tasks/restarts.yml
 
@@ -295,7 +306,7 @@
             - vikunja-pod.service
             - vikunja.service
             - vaultwarden.service
-            - vaultwarden-disabled.service
+            - eurooffice.service
             - vaultwarden-build.service
             - vaultwarden-build.timer
             - external-build.service

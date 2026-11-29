@@ -161,6 +161,42 @@
       notify: "reload user manager"
       register: __quadlet_prune_units
 
+- name: "user | Render scheduled job units"
+  vars:
+    __quadlet_unit_dir: "{{ __quadlet_user.home | default('/var/lib/' ~ __quadlet_user.name) }}/.config/systemd/user"
+  # A simulated new account has no UID or user manager. Preview its files as the login user.
+  notify: "{{ ['reload user manager'] if __quadlet_service_user.uid is defined else [] }}"
+  block:
+    - name: "user | Render container job services"
+      become: "{{ __quadlet_service_user.uid is defined }}"
+      become_user: "{{ __quadlet_user.name }}"
+      ansible.builtin.template:
+        src: job.service.j2
+        dest: "{{ __quadlet_unit_dir }}/{{ __quadlet_job.unit }}.service"
+        mode: "0644"
+        backup: "{{ quadlet_backup }}"
+      loop: "{{ __quadlet_jobs }}"
+      loop_control:
+        loop_var: __quadlet_job
+        label: "{{ __quadlet_job.unit }}.service"
+
+    - name: "user | Render container job timers"
+      become: "{{ __quadlet_service_user.uid is defined }}"
+      become_user: "{{ __quadlet_user.name }}"
+      ansible.builtin.template:
+        src: job.timer.j2
+        dest: "{{ __quadlet_unit_dir }}/{{ __quadlet_job.unit }}.timer"
+        mode: "0644"
+        backup: "{{ quadlet_backup }}"
+      loop: "{{ __quadlet_jobs }}"
+      loop_control:
+        loop_var: __quadlet_job
+        label: "{{ __quadlet_job.unit }}.timer"
+      register: __quadlet_job_timers
+
+- name: "user | Apply service user runtime state"
+  when: not ansible_check_mode or __quadlet_service_user.uid is defined
+  block:
     - name: "QUADLET | Apply user service changes"
       ansible.builtin.meta: flush_handlers
 

@@ -44,6 +44,7 @@ Podman context.
   user
 - Optional daily cleanup of dangling Podman images for every managed service
   user, enabled by default
+- Per-container maintenance jobs scheduled by systemd user timers
 
 ### Not Managed
 
@@ -99,7 +100,7 @@ quadlet_containers_conf: {}
 
 Type: `bool`. Required: `false`.
 
-Back up the previous managed containers.conf drop-in when replacing it.
+Back up the containers.conf drop-in and scheduled job units when replacing them.
 
 Default:
 
@@ -196,11 +197,12 @@ behavior of their underlying Ansible modules. Initial service-user
 creation uses `useradd` because `ansible.builtin.user` cannot request
 subordinate IDs for system accounts.
 
-When a service user does not exist, check mode predicts its creation but
-does not check user-dependent resources. The user module does not return
+When a service user does not exist, check mode predicts its creation and
+previews scheduled job unit files with `--diff`, without starting a user
+manager.
+Other user-dependent tasks are skipped: the user module does not return
 a UID for a simulated creation, even when `uid` is explicitly configured.
-The role skips that user's dependent tasks without creating an account
-or substituting the inventory UID. Existing service users continue through
+Existing service users continue through
 the user-dependent tasks in check mode, including in mixed user lists.
 Timer state checks are skipped when their unit files would change; check
 mode cannot load units that it has only predicted creating or updating.
@@ -258,6 +260,18 @@ another target. Disabled items cannot set `install_options.WantedBy`.
 
 ## Operational Notes
 
+- Declare scheduled commands under `quadlet_users[].containers[].jobs` (default:
+  `[]`). For EuroOffice, use `command: [/usr/sbin/logrotate,
+  /etc/euro-office/documentserver/logrotate/ds.conf]` with `name: logrotate`.
+  Pass the executable and each argument separately; no shell expands them. Do
+  not put secrets in arguments.
+- Each job creates `<container>-<job>.service` and `.timer` under the service
+  user's `~/.config/systemd/user/`. Names use the Quadlet name; the command
+  targets `container_name` if set. A stopped or missing container is skipped,
+  not started. The persistent timer defaults to `on_calendar: daily` with up to
+  60 seconds of jitter. Override the schedule with any single systemd calendar
+  expression. Set `enabled: false` to stop and disable the timer while retaining
+  its units. Omitting jobs does not purge previously installed units.
 - Set `quadlet_containers_conf` for all managed users, or
   `quadlet_users[].containers_conf` to replace that mapping for one user. Use
   section names and native YAML option values. Omitted settings default to no

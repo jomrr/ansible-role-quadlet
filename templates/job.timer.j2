@@ -1,0 +1,13 @@
+{{ ansible_managed | comment(prefix_count=0, postfix_count=0) }}
+# file: {{ template_destpath }}
+
+[Unit]
+Description=Schedule container job {{ __quadlet_job.unit }}
+
+[Timer]
+OnCalendar={{ __quadlet_job.on_calendar | default('daily') }}
+RandomizedDelaySec=60
+Persistent=true
+
+[Install]
+WantedBy=timers.target

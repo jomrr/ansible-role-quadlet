@@ -7,6 +7,16 @@ __quadlet_packages:
   - podman
   - fuse-overlayfs
 
+# Keep the unit basename and the Podman target with each job, not its parent's secrets.
+__quadlet_jobs: >-
+  {%- set ns = namespace(jobs=[]) -%}
+  {%- for container, job in __quadlet_user.containers | default([]) | subelements('jobs', skip_missing=true) -%}
+  {%- set ns.jobs = ns.jobs + [job | combine({
+    'unit': container.name ~ '-' ~ job.name,
+    'target': container.container_name | default(container.name)})] -%}
+  {%- endfor -%}
+  {{ ns.jobs }}
+
 # Single-value container keys rendered directly by the role.
 __quadlet_reserved_container_options:
   - Image

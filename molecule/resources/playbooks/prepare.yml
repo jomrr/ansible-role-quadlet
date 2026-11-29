@@ -64,6 +64,10 @@
         content: |
           [storage]
           driver = "vfs"
+
+          # Nested Molecule users cannot map all file owners in the EuroOffice image.
+          [storage.options.vfs]
+          ignore_chown_errors = "true"
       loop:
         - storage.conf
         - storage.conf.d/99-molecule.conf

@@ -21,8 +21,8 @@ argument_specs:
       quadlet_backup:
         type: bool
         default: true
-        description: Back up the previous managed containers.conf drop-in when replacing
-          it.
+        description: Back up the containers.conf drop-in and scheduled job units when replacing
+          them.
       quadlet_base_dir:
         type: path
         required: false
@@ -207,6 +207,32 @@ argument_specs:
                 type: str
                 required: false
                 description: Podman container name. Defaults to `name`.
+              jobs:
+                type: list
+                elements: dict
+                default: []
+                description: Scheduled commands executed only while this container is running.
+                options:
+                  name:
+                    type: str
+                    required: true
+                    description: Unique job name within this container. Use letters, digits,
+                      dots, colons, underscores or hyphens.
+                  command:
+                    type: list
+                    elements: str
+                    required: true
+                    description: Nonempty argument list starting with the executable inside
+                      the container. No implicit shell.
+                  on_calendar:
+                    type: str
+                    default: daily
+                    description: One systemd OnCalendar expression.
+                  enabled:
+                    type: bool
+                    default: true
+                    description: Whether to enable and start the job timer. False stops
+                      and disables it.
               pod:
                 type: str
                 required: false
