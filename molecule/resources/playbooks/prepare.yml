@@ -40,24 +40,22 @@
         name: acl
         state: present
 
-    - name: "QUADLET | Ensure nested Podman configuration directory exists"
+    # New service users inherit storage.conf before their first Podman invocation.
+    - name: "QUADLET | Prepare rootless Podman configuration in the home skeleton"
       become: true
       become_user: root
       ansible.builtin.file:
-        path: /etc/containers/storage.conf.d
+        path: /etc/skel/.config/containers
         state: directory
         owner: root
         group: root
         mode: "0755"
 
-    # Configure storage before the role initializes Podman for service users.
-    # The main file supports older Podman; the drop-in overrides newer vendor defaults.
-    # This affects only the inner Podman, including systemd-started builds.
     - name: "QUADLET | Use VFS storage for nested Podman"
       become: true
       become_user: root
       ansible.builtin.copy:
-        dest: "/etc/containers/{{ __quadlet_storage_config }}"
+        dest: /etc/skel/.config/containers/storage.conf
         owner: root
         group: root
         mode: "0644"
@@ -65,14 +63,9 @@
           [storage]
           driver = "vfs"
 
-          # Nested Molecule users cannot map all file owners in the EuroOffice image.
+          # The image may also contain IDs outside the nested allocation.
           [storage.options.vfs]
           ignore_chown_errors = "true"
-      loop:
-        - storage.conf
-        - storage.conf.d/99-molecule.conf
-      loop_control:
-        loop_var: __quadlet_storage_config
 
     # Container networking is ready, but no network manager activates this target.
     # Quadlet builds wait for it through podman-user-wait-network-online.service.
@@ -83,33 +76,24 @@
         name: network-online.target
         state: started
 
-    # Keep subordinate IDs inside the outer rootless container's mapping.
-    # Create the /etc override when vendor defaults live under /usr/etc.
-    # These test-only ranges support secrets, not arbitrary container images.
-    # Shadow bug #1255 skips sub-IDs for explicit system UIDs on older versions:
-    # https://github.com/shadow-maint/shadow/issues/1255
-    # Fixed versions honor --add-subids-for-system and need usable nested ranges.
-    - name: "QUADLET | Configure subordinate IDs for nested Podman"
+    # Reserve disjoint ranges inside the outer user namespace before useradd or Podman runs.
+    - name: "QUADLET | Assign subordinate IDs to the nested Podman users"
       become: true
       become_user: root
-      ansible.builtin.lineinfile:
-        path: /etc/login.defs
+      ansible.builtin.blockinfile:
+        path: "{{ __quadlet_subid_file }}"
         create: true
         owner: root
         group: root
         mode: "0644"
-        regexp: '^\s*{{ __quadlet_login_def.key }}\s+'
-        line: "{{ __quadlet_login_def.key }} {{ __quadlet_login_def.value }}"
+        block: |
+          quadlet_vikunja:60001:1024
+          quadlet_restart:61025:1024
       loop:
-        - { key: SUB_UID_MIN, value: 60001 }
-        - { key: SUB_UID_MAX, value: 65535 }
-        - { key: SUB_UID_COUNT, value: 1024 }
-        - { key: SUB_GID_MIN, value: 60001 }
-        - { key: SUB_GID_MAX, value: 65535 }
-        - { key: SUB_GID_COUNT, value: 1024 }
+        - /etc/subuid
+        - /etc/subgid
       loop_control:
-        loop_var: __quadlet_login_def
-        label: "{{ __quadlet_login_def.key }}"
+        loop_var: __quadlet_subid_file
 
     - name: "QUADLET | Create image build test context"
       become: true
