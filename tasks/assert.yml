@@ -5,33 +5,16 @@
 - name: assert | Validate user resource relationships
   ansible.builtin.assert:
     that: not __quadlet_error
-    fail_msg: "{{ __quadlet_user.name }}: {{ __quadlet_error }}"
+    fail_msg: "{{ __quadlet_error }}"
     quiet: true
   vars:
     __quadlet_error: >-
-      {{ __quadlet_user | quadlet_error(quadlet_autoupdate, __quadlet_reserved_container_options,
+      {{ quadlet_users | quadlet_error(quadlet_autoupdate, __quadlet_reserved_container_options,
          __quadlet_reserved_pod_options, __quadlet_reserved_service_options) }}
-
-- name: assert | Check secrets without logging inputs
-  vars:
-    __quadlet_error: "{{ __quadlet_user | quadlet_secret_error }}"
-  block:
-    - name: assert | Validate separation of environment and secrets
-      ansible.builtin.assert:
-        that: not __quadlet_error
-        fail_msg: "{{ __quadlet_error }}"
-        quiet: true
-      no_log: true
-  rescue:
-    - name: assert | Identify the conflicting secret by name only
-      ansible.builtin.fail:
-        msg: >-
-          {{ __quadlet_user.name }}: {{ ansible_failed_result.msg if ansible_failed_result.assertion is defined
-             else 'Could not validate secrets' }}
 
 - name: assert | Check explicit job schedules
   vars:
-    __quadlet_scheduled_jobs: "{{ __quadlet_jobs | selectattr('on_calendar', 'defined') | list }}"
+    __quadlet_scheduled_jobs: "{{ quadlet_users | quadlet_calendars }}"
   when: __quadlet_scheduled_jobs | length > 0
   block:
     - name: assert | Validate job calendars on the target
@@ -45,7 +28,7 @@
     - name: assert | Identify jobs with rejected calendar expressions
       ansible.builtin.fail:
         msg: >-
-          {{ __quadlet_user.name }}: jobs[].on_calendar:
+          jobs[].on_calendar:
           {{ __quadlet_calendar_check.stderr }}
           ({{ __quadlet_scheduled_jobs | selectattr('on_calendar', 'in', __quadlet_calendar_check.stderr)
-              | map(attribute='unit') | join(', ') }})
+              | map(attribute='label') | join(', ') }})

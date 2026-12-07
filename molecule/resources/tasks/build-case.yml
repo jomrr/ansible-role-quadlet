@@ -38,8 +38,9 @@
 - name: "QUADLET | Inspect built image"
   become: true
   become_user: quadlet_vikunja
-  containers.podman.podman_image_info:
-    name: localhost/vaultwarden:latest
+  ansible.builtin.command:
+    argv: [podman, image, inspect, localhost/vaultwarden:latest]
+  changed_when: false
   environment:
     XDG_RUNTIME_DIR: /run/user/901
   register: __quadlet_built_image
@@ -47,5 +48,5 @@
 - name: "QUADLET | Assert image reflects the current Containerfile"
   ansible.builtin.assert:
     that:
-      - __quadlet_built_image.images[0].Labels['quadlet.test.revision'] == (__quadlet_build_revision | string)
+      - (__quadlet_built_image.stdout | from_json)[0].Labels['quadlet.test.revision'] == (__quadlet_build_revision | string)
     quiet: true

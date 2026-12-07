@@ -105,7 +105,7 @@ def quadlet_secret_inputs(user):
     ]
 
 
-def quadlet_secret_error(user):
+def secret_errors(user):
     """Do not put secret contents into validation errors."""
     for container in user.get("containers", []):
         env = container.get("environment", {})
@@ -114,8 +114,8 @@ def quadlet_secret_error(user):
             if (secret.get("type") == "env" and secret.get("env_target") in env) or (
                 "value" in secret and secret["value"] in values
             ):
-                return f"{container['name']}.secrets[{secret['name']}] overlaps environment"
-    return ""
+                field = f"containers[{container['name']}].secrets[{secret['name']}]"
+                yield f"{field} overlaps environment"
 
 
 def quadlet_directories(user, uid, home, base, conf):
@@ -207,11 +207,97 @@ def quadlet_restart_units(user):
     return {"reset": reset, "restart": restart}
 
 
+def quadlet_account_specs(users):
+    """Only account metadata may enter a visible bootstrap loop result."""
+    return [
+        {k: u[k] for k in ("name", "uid", "home", "shell") if k in u} for u in users
+    ]
+
+
+def quadlet_existing_accounts(results):
+    """A simulated new account has no real UID, even if its requested UID is explicit."""
+    return {
+        r["__quadlet_account"]["name"]: {"uid": r["uid"], "home": r["home"]}
+        for r in results
+        if "uid" in r
+    }
+
+
+def quadlet_calendars(users):
+    """One native parser call, with owner and job names available for diagnostics."""
+    return [
+        {"label": f"{u['name']}/{j['unit']}", "on_calendar": j["on_calendar"]}
+        for u in users
+        for j in quadlet_jobs(u)
+        if "on_calendar" in j
+    ]
+
+
+def quadlet_directory_batches(users, accounts, base, conf):
+    """Only real accounts have directories to manage."""
+    return [
+        {
+            "name": u["name"],
+            "items": quadlet_directories(
+                u,
+                accounts[u["name"]]["uid"],
+                accounts[u["name"]]["home"],
+                base,
+                u.get("containers_conf", conf),
+            ),
+        }
+        for u in users
+        if u["name"] in accounts
+    ]
+
+
+def quadlet_secret_batches(users, accounts):
+    """A missing check-mode account has no Podman store."""
+    return [
+        {"name": u["name"], "secrets": quadlet_secret_inputs(u)}
+        for u in users
+        if u["name"] in accounts
+    ]
+
+
+def quadlet_unit_batches(users, accounts, auto_timer, prune_timer, files):
+    """Pending units and timer groups belong only to the manager that owns them."""
+    return [
+        {
+            "name": u["name"],
+            "units": quadlet_units(
+                u, auto_timer, prune_timer, files.get(u["name"], {}).get("pending", [])
+            ),
+        }
+        for u in users
+        if u["name"] in accounts
+    ]
+
+
+def quadlet_handler_batches(users, operation, files, secrets, check):
+    """Never select another user's manager on the strength of a host-level change."""
+    result = []
+    for user in users:
+        name = user["name"]
+        data = files.get(name, {})
+        effects = data.get("effects", [])
+        if operation == "reload":
+            if "reload user manager" in effects:
+                result.append({"name": name})
+        elif "restart user services" in effects or name in secrets:
+            names = quadlet_restart_units(user)[operation]
+            if check:
+                names = [unit for unit in names if unit not in data["pending"]]
+            if names:
+                result.append({"name": name, "names": names})
+    return result
+
+
 class FilterModule:
     """Ansible controller filters."""
 
     @staticmethod
-    def validate(user, policy, container_keys, pod_keys, service_keys):
+    def validate_user(user, policy, container_keys, pod_keys, service_keys):
         """Return the first actionable relationship error, without iterating on the target."""
         containers = user.get("containers", [])
         return next(
@@ -221,9 +307,20 @@ class FilterModule:
                 resource_errors("pod", user.get("pods", []), pod_keys, service_keys),
                 resource_errors("container", containers, container_keys, service_keys),
                 container_errors(containers, policy),
+                secret_errors(user),
             ),
             "",
         )
+
+    @classmethod
+    def validate(cls, users, policy, container_keys, pod_keys, service_keys):
+        """Report which user owns the first invalid resource."""
+        for user in users:
+            if error := cls.validate_user(
+                user, policy, container_keys, pod_keys, service_keys
+            ):
+                return f"{user['name']}: {error}"
+        return ""
 
     def filters(self):
         """Register the role-local Ansible filters."""
@@ -233,11 +330,13 @@ class FilterModule:
                 f.__name__: f
                 for f in (
                     quadlet_jobs,
-                    quadlet_secret_error,
-                    quadlet_secret_inputs,
-                    quadlet_directories,
-                    quadlet_units,
-                    quadlet_restart_units,
+                    quadlet_calendars,
+                    quadlet_account_specs,
+                    quadlet_existing_accounts,
+                    quadlet_directory_batches,
+                    quadlet_secret_batches,
+                    quadlet_unit_batches,
+                    quadlet_handler_batches,
                 )
             },
         }

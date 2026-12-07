@@ -2,110 +2,74 @@
 # role: quadlet
 # file: tasks/user.yml
 
-- name: "QUADLET | Ensure service group exists"
+- name: user | Ensure service groups exist
   become: true
   become_user: root
   ansible.builtin.group:
-    name: "{{ __quadlet_user.name }}"
+    name: "{{ __quadlet_name }}"
     system: true
     state: present
+  register: __quadlet_group
+  loop: "{{ quadlet_users | map(attribute='name') }}"
+  loop_control:
+    break_when: __quadlet_group is failed
+    loop_var: __quadlet_name
 
-- name: "QUADLET | Create service user with subordinate IDs"
+- name: user | Create accounts with subordinate IDs
   become: true
   become_user: root
   ansible.builtin.command:
-    cmd: >-
-      useradd --system --add-subids-for-system --gid {{ __quadlet_user.name }}
-      {{ '--uid ' ~ __quadlet_user.uid if __quadlet_user.uid is defined else '' }}
-      {{ __quadlet_user.name }}
+    argv: >-
+      {{ ['useradd', '--system', '--add-subids-for-system', '--gid', __quadlet_account.name]
+         + (['--uid', __quadlet_account.uid | string] if __quadlet_account.uid is defined else [])
+         + ['--', __quadlet_account.name] }}
   register: __quadlet_useradd
   changed_when: __quadlet_useradd.rc == 0
   failed_when: __quadlet_useradd.rc not in [0, 9]
+  loop: "{{ __quadlet_account_specs }}"
+  loop_control:
+    break_when: __quadlet_useradd is failed
+    loop_var: __quadlet_account
+    label: "{{ __quadlet_account.name }}"
 
-- name: "QUADLET | Manage service user"
+- name: user | Manage service accounts and homes
   become: true
   become_user: root
   ansible.builtin.user:
-    name: "{{ __quadlet_user.name }}"
-    uid: "{{ __quadlet_user.uid | default(omit) }}"
-    home: "{{ __quadlet_user.home | default('/var/lib/' ~ __quadlet_user.name) }}"
-    shell: "{{ __quadlet_user.shell | default('/usr/sbin/nologin') }}"
-    group: "{{ __quadlet_user.name }}"
+    name: "{{ __quadlet_account.name }}"
+    uid: "{{ __quadlet_account.uid | default(omit) }}"
+    home: "{{ __quadlet_account.home | default('/var/lib/' ~ __quadlet_account.name) }}"
+    shell: "{{ __quadlet_account.shell | default('/usr/sbin/nologin') }}"
+    group: "{{ __quadlet_account.name }}"
     create_home: true
     state: present
-  register: __quadlet_service_user
+  register: __quadlet_service_users
+  loop: "{{ __quadlet_account_specs }}"
+  loop_control:
+    break_when: __quadlet_service_users is failed
+    loop_var: __quadlet_account
+    label: "{{ __quadlet_account.name }}"
 
-- name: "QUADLET | Configure service user resources"
-  when: not ansible_check_mode or __quadlet_service_user.uid is defined
-  block:
-    - name: user | Snapshot the current user for the handlers
-      ansible.builtin.set_fact:
-        __quadlet_handler_user: "{{ __quadlet_user.name }}"
-        __quadlet_restart_units: "{{ __quadlet_user | quadlet_restart_units }}"
-        __quadlet_user_systemd_env:
-          DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __quadlet_service_user.uid }}/bus"
-          HOME: "{{ __quadlet_service_user.home }}"
-          XDG_RUNTIME_DIR: "/run/user/{{ __quadlet_service_user.uid }}"
-
-    - name: user | Prepare all directories
-      become: true
-      become_user: root
-      quadlet_paths:
-        user: "{{ __quadlet_user.name }}"
-        directories: >-
-          {{ __quadlet_user | quadlet_directories(__quadlet_service_user.uid, __quadlet_service_user.home,
-             quadlet_base_dir, __quadlet_containers_conf) }}
-
-    - name: "QUADLET | Enable linger for service user"
-      become: true
-      become_user: root
-      ansible.builtin.command:
-        argv:
-          - loginctl
-          - enable-linger
-          - "{{ __quadlet_user.name }}"
-        creates: "/var/lib/systemd/linger/{{ __quadlet_user.name }}"
-
-    - name: "QUADLET | Ensure user manager is running"
-      become: true
-      become_user: root
-      ansible.builtin.systemd_service:
-        name: "user@{{ __quadlet_service_user.uid }}.service"
-        state: started
-
-# A simulated new account has no UID: preview only its job units as the login user.
-- name: user | Install configuration files and units
-  become: "{{ __quadlet_service_user.uid is defined }}"
+- name: user | Enable linger
+  become: true
   become_user: root
-  quadlet_paths:
-    user: "{{ __quadlet_user.name if __quadlet_service_user.uid is defined else omit }}"
-    files: "{{ lookup('ansible.builtin.template', '_files.j2') }}"
-  register: __quadlet_files
+  ansible.builtin.command:
+    argv: [loginctl, enable-linger, "{{ __quadlet_name }}"]
+    creates: "/var/lib/systemd/linger/{{ __quadlet_name }}"
+  register: __quadlet_linger
+  loop: "{{ __quadlet_accounts.keys() | list }}"
+  loop_control:
+    break_when: __quadlet_linger is failed
+    loop_var: __quadlet_name
 
-- name: user | Apply runtime configuration
-  when: __quadlet_service_user.uid is defined
-  block:
-    - name: user | Manage rootless Podman secrets
-      become: true
-      become_user: "{{ __quadlet_user.name }}"
-      quadlet_secrets:
-        secrets: "{{ __quadlet_user | quadlet_secret_inputs }}"
-      environment: "{{ __quadlet_user_systemd_env }}"
-      register: __quadlet_secret_batch
-      no_log: true
-      notify: restart user services
-
-    - name: user | Report changed resources and notify the affected handlers
-      ansible.builtin.debug:
-        msg:
-          files: "{{ __quadlet_files.paths }}"
-          secrets: "{{ __quadlet_secret_batch.names }}"
-      when: __quadlet_files.paths | length > 0 or __quadlet_secret_batch.names | length > 0
-      changed_when: true
-      notify: "{{ __quadlet_files.effects }}"
-
-    - name: user | Apply service user changes
-      ansible.builtin.meta: flush_handlers
-
-    - name: user | Manage user services
-      ansible.builtin.import_tasks: service.yml
+- name: user | Start user managers
+  become: true
+  become_user: root
+  ansible.builtin.systemd_service:
+    name: "user@{{ __quadlet_accounts[__quadlet_name].uid }}.service"
+    state: started
+  register: __quadlet_manager
+  loop: "{{ __quadlet_accounts.keys() | list }}"
+  loop_control:
+    break_when: __quadlet_manager is failed
+    loop_var: __quadlet_name

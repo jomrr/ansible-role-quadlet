@@ -17,31 +17,46 @@ DOCUMENTATION:
     operation:
       description: Manage desired states, reset start limits or restart the named units.
       type: str
-    names:
-      description: Ordered unit names for reset or restart.
-      type: list
-      elements: str
-    units:
-      description: Ordered desired states for manage.
+      choices: [manage, reload, reset, restart]
+      default: manage
+    users:
+      description: A host's ordered service-account batches.
       type: list
       elements: dict
+      required: true
       suboptions:
         name:
-          description: Complete systemd unit name.
+          description: Account that owns the systemd user manager.
           type: str
-        enabled:
-          description: Optional requested enablement.
-          type: bool
-        state:
-          description: Requested runtime state.
-          type: str
+          required: true
+        names:
+          description: Ordered unit names for reset or restart.
+          type: list
+          elements: str
+        units:
+          description: Ordered desired states for manage.
+          type: list
+          elements: dict
+          suboptions:
+            name:
+              description: Complete systemd unit name.
+              type: str
+            enabled:
+              description: Optional requested enablement.
+              type: bool
+            state:
+              description: Requested runtime state.
+              type: str
 EXAMPLES: |-
-  - name: Apply ordered systemd user unit operations
+  - name: Apply timer states
     quadlet_units:
-      units: [{name: app.timer, state: started, enabled: true}]
+      users: [{name: app, units: [{name: app.timer, state: started, enabled: true}]}]
 RETURN:
-  results:
-    description: Per-unit outcomes.
-    type: list
-    elements: dict
+  users:
+    description: Per-user unit results including completed actions.
+    type: dict
+    returned: always
+  changes:
+    description: Changed units keyed by service user.
+    type: dict
     returned: always

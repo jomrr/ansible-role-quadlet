@@ -4,6 +4,8 @@
 
 dependency:
   name: "galaxy"
+  options:
+    requirements-file: "${MOLECULE_PROJECT_DIRECTORY}/molecule/resources/collections.yml"
 driver:
   name: "podman"
 provisioner:
@@ -31,6 +33,13 @@ provisioner:
           - "restart-test-fileonly"
           - "restart-test-manual"
           - "restart-test-standalone"
+        __quadlet_guard_container:
+          name: "restart-test-guard"
+          image: "localhost/restart-test:unused"
+          environment_file: "/srv/containers/restart-test-guard/env/container.env"
+          secrets:
+            - name: "guard-probe"
+              value_file: "{{ __quadlet_guard_secret_file | default('/etc/os-release') }}"
         __quadlet_restart_test_user:
           name: "quadlet_restart"
           uid: 902
@@ -94,6 +103,7 @@ provisioner:
                   PodName: "molecule-vikunja-pod"
                 state: "created"
             containers:
+              - "{{ __quadlet_guard_container }}"
               - name: "vikunja"
                 image: "localhost/vikunja:test"
                 container_name: "vikunja"

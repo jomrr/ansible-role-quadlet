@@ -2,37 +2,54 @@
 # role: quadlet
 # file: tasks/main.yml
 
-- name: "QUADLET | Validate service user configuration"
-  ansible.builtin.include_tasks: assert.yml
-  vars:
-    __quadlet_user: "{{ quadlet_users[__quadlet_index] }}"
-  loop: "{{ range(quadlet_users | length) | list }}"
-  loop_control:
-    loop_var: __quadlet_index
-    label: "{{ __quadlet_user.name }}"
+- name: Load platform packages
+  ansible.builtin.import_tasks: set_vars.yml
 
-- name: "QUADLET | Load platform packages"
-  ansible.builtin.include_vars: "{{ lookup('ansible.builtin.first_found', __quadlet_platform_files) }}"
-  vars:
-    __quadlet_platform_files:
-      files:
-        - "{{ ansible_facts.distribution }}.yml"
-        - default.yml
-      paths:
-        - "{{ role_path }}/vars"
+- name: Validate service user configuration
+  ansible.builtin.import_tasks: assert.yml
 
-- name: "QUADLET | Install packages"
+- name: Install Podman packages
+  ansible.builtin.import_tasks: install.yml
+
+- name: Prepare service accounts and user managers
+  ansible.builtin.import_tasks: user.yml
+
+- name: Prepare directories for all users
   become: true
   become_user: root
-  ansible.builtin.package:
-    name: "{{ __quadlet_packages + __quadlet_platform_packages }}"
-    state: present
+  quadlet_paths:
+    operation: directories
+    users: "{{ quadlet_users | quadlet_directory_batches(__quadlet_accounts, quadlet_base_dir, quadlet_containers_conf) }}"
 
-- name: "QUADLET | Manage service users"
-  ansible.builtin.include_tasks: user.yml
-  vars:
-    __quadlet_user: "{{ quadlet_users[__quadlet_index] }}"
-  loop: "{{ range(quadlet_users | length) | list }}"
-  loop_control:
-    loop_var: __quadlet_index
-    label: "{{ __quadlet_user.name }}"
+- name: Validate candidates and install files for all users
+  become: true
+  become_user: root
+  quadlet_paths:
+    operation: files
+    users: "{{ lookup('ansible.builtin.template', '_files.j2') }}"
+  register: __quadlet_files
+  notify:
+    - reload user manager
+    - reset start limits
+    - restart user services
+
+- name: Compare and update rootless secrets for all users
+  become: true
+  become_user: root
+  quadlet_secrets:
+    users: "{{ quadlet_users | quadlet_secret_batches(__quadlet_accounts) }}"
+  register: __quadlet_secret_batch
+  notify:
+    - reset start limits
+    - restart user services
+
+- name: Apply manager changes before setting runtime state
+  ansible.builtin.meta: flush_handlers
+
+- name: Apply unit states for all users
+  become: true
+  become_user: root
+  quadlet_units:
+    users: >-
+      {{ quadlet_users | quadlet_unit_batches(__quadlet_accounts, quadlet_autoupdate_timer,
+         quadlet_prune_timer, __quadlet_files.users if ansible_check_mode else {}) }}

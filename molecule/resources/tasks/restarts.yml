@@ -30,3 +30,44 @@
   loop_control:
     loop_var: __quadlet_restart_case
     label: "{{ __quadlet_restart_case }}"
+
+- name: Read starts in the other user's manager after all deployments
+  become: true
+  become_user: quadlet_vikunja
+  ansible.builtin.slurp:
+    src: /var/lib/quadlet_vikunja/restart-test-guard.service.starts
+  register: __quadlet_guard_starts
+
+- name: Verify the other user's running service was never restarted
+  ansible.builtin.assert:
+    that: (__quadlet_guard_starts.content | b64decode).splitlines() | length == 1
+    quiet: true
+
+- name: Verify partial progress when the second user's secret source is unreadable
+  block:
+    - name: Apply changes to two rootless secret stores
+      ansible.builtin.include_role:
+        name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+      vars:
+        __quadlet_guard_secret_file: /etc/hostname
+        __quadlet_restart_case:
+          pod_revision: 2
+          pod_state: created
+          environment: {MODE: test}
+          secret_file: /nonexistent-quadlet-secret-test
+        quadlet_users:
+          - name: quadlet_vikunja
+            containers: ["{{ __quadlet_guard_container }}"]
+          - "{{ __quadlet_restart_test_user }}"
+
+    - name: Fail if the missing source was accepted
+      ansible.builtin.fail:
+        msg: Expected the second user's secret input to fail
+  rescue:
+    - name: Verify the module reported only the first user's completed secret change
+      ansible.builtin.assert:
+        that:
+          - "ansible_failed_result.msg == 'quadlet_restart: Cannot read value_file for secret restart-probe'"
+          - "ansible_failed_result.changes == {'quadlet_vikunja': ['guard-probe']}"
+          - "ansible_failed_result.users.quadlet_vikunja.results == [{'name': 'guard-probe', 'changed': true}]"
+        quiet: true

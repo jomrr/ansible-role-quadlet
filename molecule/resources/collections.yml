@@ -1,0 +1,9 @@
+---
+# role: quadlet
+# file: molecule/resources/collections.yml
+
+# Test-only callbacks and the Molecule Podman connection/driver.
+collections:
+  - name: ansible.posix
+  - name: containers.podman
+  - name: community.general

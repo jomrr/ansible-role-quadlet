@@ -3,6 +3,4 @@
 # file: collections.yml
 
 collections:
-  - name: ansible.posix
   - name: community.general
-  - name: containers.podman

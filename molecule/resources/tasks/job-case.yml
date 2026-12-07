@@ -34,16 +34,18 @@
 - name: Write a sample to the log managed by EuroOffice
   become: true
   become_user: quadlet_vikunja
-  containers.podman.podman_container_exec:
-    name: documentserver
+  ansible.builtin.command:
+    expand_argument_vars: false
     argv:
+      - podman
+      - exec
+      - documentserver
       - /bin/sh
       - -ec
       - |
         cd /var/log/euro-office/documentserver
         echo molecule-log-entry > nginx.error.log
-  register: __quadlet_sample
-  failed_when: __quadlet_sample.rc != 0
+  changed_when: true
 
 - name: Run EuroOffice log rotation through its oneshot service
   become: true
@@ -56,9 +58,12 @@
 - name: Verify the state file, truncated source and rotated log contents inside EuroOffice
   become: true
   become_user: quadlet_vikunja
-  containers.podman.podman_container_exec:
-    name: documentserver
+  ansible.builtin.command:
+    expand_argument_vars: false
     argv:
+      - podman
+      - exec
+      - documentserver
       - /bin/sh
       - -ec
       - |

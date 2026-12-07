@@ -1,9 +1,14 @@
-{# Controller manifest: render each existing template with the same destination and per-item variables. #}
-{%- set files = [] -%}
-{%- set home = __quadlet_user.home | default('/var/lib/' ~ __quadlet_user.name) -%}
-{%- set unit_dir = home ~ '/.config/systemd/user/' -%}
+{# Collect per-user file manifests in one render; individual files retain their template metadata. #}
+{%- set batches = [] -%}
+{%- set accounts = __quadlet_accounts -%}
 {%- set reload = ['reload user manager'] -%}
 {%- set restart = ['restart user services'] -%}
+{%- for user in quadlet_users -%}
+{%- set account = accounts.get(user.name) -%}
+{%- set conf = user.containers_conf | default(quadlet_containers_conf) -%}
+{%- set files = [] -%}
+{%- set home = user.home | default('/var/lib/' ~ user.name) -%}
+{%- set unit_dir = home ~ '/.config/systemd/user/' -%}
 {%- macro file(path, mode, src='', context=none, content='', owner=none, group=none,
                user_scope=false, backup=false, effects=(), pending='', validate=false) -%}
 {%- if src -%}
@@ -13,28 +18,28 @@
 {%- set _ = files.append(dict(path=path, mode=mode, content=content, owner=owner, group=group,
     user_scope=user_scope, backup=backup, effects=effects | list, pending=pending, validate=validate)) -%}
 {%- endmacro -%}
-{%- if __quadlet_service_user.uid is defined -%}
-  {%- set quadlets = '/etc/containers/systemd/users/' ~ __quadlet_service_user.uid ~ '/' -%}
-  {%- if __quadlet_containers_conf -%}
-    {{- file(home ~ '/.config/containers/containers.conf.d/90-quadlet.conf', '0600', 'containers.conf.j2',
+{%- if account -%}
+  {%- set quadlets = '/etc/containers/systemd/users/' ~ account.uid ~ '/' -%}
+  {%- if conf -%}
+    {{- file(home ~ '/.config/containers/containers.conf.d/90-quadlet.conf', '0600', 'containers.conf.j2', {'__quadlet_containers_conf': conf},
             user_scope=true, backup=quadlet_backup, validate=true) -}}
   {%- endif -%}
-  {%- for b in __quadlet_user.builds | default([]) -%}
+  {%- for b in user.builds | default([]) -%}
     {%- if b.content is defined -%}
-      {{- file(b.containerfile, '0640', content=b.content, owner='root', group=__quadlet_user.name, effects=restart) -}}
+      {{- file(b.containerfile, '0640', content=b.content, owner='root', group=user.name, effects=restart) -}}
     {%- endif -%}
     {{- file(quadlets ~ b.name ~ '.build', '0644', 'build.build.j2', {'__quadlet_build': b},
             owner='root', group='root', effects=reload + restart) -}}
     {{- file(unit_dir ~ b.name ~ '-build.timer', '0644', 'build.timer.j2', {'__quadlet_build': b},
             user_scope=true, effects=reload, pending='@build') -}}
   {%- endfor -%}
-  {%- for p in __quadlet_user.pods | default([]) -%}
+  {%- for p in user.pods | default([]) -%}
     {{- file(quadlets ~ p.name ~ '.pod', '0644', 'pod.pod.j2', {'__quadlet_pod': p}, owner='root', group='root',
             effects=reload + restart, pending=(p.service_name | default(p.name ~ '-pod')) ~ '.service') -}}
   {%- endfor -%}
-  {%- for c in __quadlet_user.containers | default([]) -%}
+  {%- for c in user.containers | default([]) -%}
     {{- file(c.environment_file, '0640', 'environment.env.j2', {'__quadlet_container': c},
-            owner='root', group=__quadlet_user.name, effects=restart) -}}
+            owner='root', group=user.name, effects=restart) -}}
     {{- file(quadlets ~ c.name ~ '.container', '0644', 'container.container.j2', {'__quadlet_container': c},
             owner='root', group='root', effects=reload + restart, pending=c.name ~ '.service') -}}
   {%- endfor -%}
@@ -42,11 +47,13 @@
     {{- file(unit_dir ~ name, '0644', name ~ '.j2', user_scope=true, effects=reload, pending='@prune') -}}
   {%- endfor -%}
 {%- endif -%}
-{%- for job in __quadlet_jobs -%}
+{%- for job in user | quadlet_jobs -%}
   {%- for kind in ['service', 'timer'] -%}
     {%- set unit = job.unit ~ '.' ~ kind -%}
     {{- file(unit_dir ~ unit, '0644', 'job.' ~ kind ~ '.j2', {'__quadlet_job': job}, user_scope=true,
             backup=quadlet_backup, effects=reload, pending=unit if kind == 'timer' else '') -}}
   {%- endfor -%}
 {%- endfor -%}
-{{- files -}}
+{%- set _ = batches.append(dict(name=user.name, preview=not account, items=files)) -%}
+{%- endfor -%}
+{{- batches -}}

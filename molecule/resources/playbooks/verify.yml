@@ -81,6 +81,11 @@
                 uid: 901
                 containers_conf:
                   engine:
+                    healthcheck_events: true
+              - name: quadlet_restart
+                uid: 902
+                containers_conf:
+                  engine:
                     healthcheck_events: not-a-boolean
 
         - name: Report unexpected acceptance of the invalid drop-in
@@ -89,7 +94,9 @@
       rescue:
         - name: Verify Podman rejected the candidate for the expected reason
           ansible.builtin.assert:
-            that: "'healthcheck_events' in ansible_failed_result.stderr | default('')"
+            that:
+              - "'healthcheck_events' in ansible_failed_result.stderr | default('')"
+              - "'quadlet_restart' in ansible_failed_result.msg"
             quiet: true
 
     - name: Read the drop-in metadata after rejection

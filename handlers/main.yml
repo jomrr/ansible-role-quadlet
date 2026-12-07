@@ -2,15 +2,41 @@
 # role: quadlet
 # file: handlers/main.yml
 
-- name: "QUADLET | Reload user systemd manager"
+- name: Reload changed user managers
   become: true
-  become_user: "{{ __quadlet_handler_user }}"
-  ansible.builtin.systemd_service:
-    scope: user
-    daemon_reload: true
-  environment: "{{ __quadlet_user_systemd_env }}"
-  listen: "reload user manager"
+  become_user: root
+  quadlet_units:
+    operation: reload
+    users: "{{ __quadlet_targets }}"
+  when: __quadlet_targets | length > 0
+  vars:
+    __quadlet_targets: >-
+      {{ quadlet_users | quadlet_handler_batches('reload', __quadlet_files.users,
+         __quadlet_secret_batch.changes, ansible_check_mode) }}
+  listen: reload user manager
 
-- name: "QUADLET | Restart user services"
-  ansible.builtin.include_tasks: "{{ role_path }}/tasks/restart.yml"
-  listen: "restart user services"
+- name: Reset affected unit start limits
+  become: true
+  become_user: root
+  quadlet_units:
+    operation: reset
+    users: "{{ __quadlet_targets }}"
+  when: __quadlet_targets | length > 0
+  vars:
+    __quadlet_targets: >-
+      {{ quadlet_users | quadlet_handler_batches('reset', __quadlet_files.users,
+         __quadlet_secret_batch.changes, ansible_check_mode) }}
+  listen: reset start limits
+
+- name: Restart affected pods before independent containers
+  become: true
+  become_user: root
+  quadlet_units:
+    operation: restart
+    users: "{{ __quadlet_targets }}"
+  when: __quadlet_targets | length > 0
+  vars:
+    __quadlet_targets: >-
+      {{ quadlet_users | quadlet_handler_batches('restart', __quadlet_files.users,
+         __quadlet_secret_batch.changes, ansible_check_mode) }}
+  listen: restart user services

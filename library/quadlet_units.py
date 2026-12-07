@@ -2,35 +2,42 @@
 """Converge ordered systemd user unit states or reset their start limits."""
 
 from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.quadlet_host import Account, HostBatch, users_spec
 
 
-def systemctl(module, *args):
+def systemctl(account: Account, *args):
     """Keep unit names literal even if they contain dollar signs or option prefixes."""
-    return module.run_command(
-        ["systemctl", "--user", *args],
-        environ_update={"LC_ALL": "C"},
-        expand_user_and_vars=False,
+    process = account.run(["systemctl", "--user", *args])
+    return (
+        process.returncode,
+        process.stdout.decode(errors="replace"),
+        process.stderr.decode(errors="replace"),
     )
 
 
-def apply(module, unit):
+def enabled_on_disk(account, name):
+    """is-enabled observes the links that show caches until the next reload."""
+    rc, output, err = systemctl(account, "is-enabled", "--", name)
+    if rc not in (0, 1):
+        raise ValueError(f"{name}: is-enabled: {err.strip()}")
+    return rc == 0 and output.strip() not in ("enabled-runtime", "indirect", "alias")
+
+
+def apply(account, unit, check, rows):
     """Observe each unit after its predecessors: starting a pod may start its containers."""
     name = unit["name"]
     rc, output, err = systemctl(
-        module, "show", "--property=LoadState,ActiveState", "--", name
+        account, "show", "--property=LoadState,ActiveState", "--", name
     )
     status = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
     if rc or status.get("LoadState") in (None, "not-found"):
         raise ValueError(f"{name}: {err.strip() or 'unit not loaded'}")
     actions = []
-    if unit["enabled"] is not None:
-        # show caches UnitFileState until a reload; is-enabled reads the current links.
-        rc, output, err = systemctl(module, "is-enabled", "--", name)
-        if rc not in (0, 1):
-            raise ValueError(f"{name}: is-enabled: {err.strip()}")
-        enabled = rc == 0 and output.strip() not in ("enabled-runtime", "indirect", "alias")
-        if enabled != unit["enabled"]:
-            actions.append("enable" if unit["enabled"] else "disable")
+    if (
+        unit["enabled"] is not None
+        and enabled_on_disk(account, name) != unit["enabled"]
+    ):
+        actions.append("enable" if unit["enabled"] else "disable")
     active = status["ActiveState"]
     running = active in ("active", "activating")
     state = unit["state"]
@@ -42,73 +49,92 @@ def apply(module, unit):
         actions.append(
             ("restart" if state == "restarted" else "reload") if running else "start"
         )
-    if not module.check_mode:
-        for action in actions:
-            # Unit files were already reloaded by the per-user handler.
-            options = ["--no-reload"] if action in ("enable", "disable") else []
-            rc, _, err = systemctl(module, *options, action, "--", name)
+    row = {"name": name, "changed": False, "actions": []}
+    rows.append(row)
+    for action in actions:
+        if not check:
+            rc, _, err = systemctl(
+                account,
+                *(["--no-reload"] if action in ("enable", "disable") else []),
+                action, "--", name,
+            )
             if rc:
                 raise ValueError(f"{name}: {action}: {err.strip()}")
-    return {"name": name, "changed": bool(actions), "actions": actions}
+        row["actions"].append(action)
+        row["changed"] = True
+
+
+def operate(account, operation, user, rows, check):
+    """Each handler invocation performs one phase for all selected managers."""
+    names = user["names"]
+    if operation == "reload":
+        if not check:
+            rc, _, err = systemctl(account, "daemon-reload")
+            if rc:
+                raise ValueError(f"daemon-reload: {err.strip()}")
+        rows.append({"name": "daemon-reload", "changed": True})
+    elif operation == "reset":
+        if names and not check:
+            rc, _, err = systemctl(account, "reset-failed", "--", *names)
+            errors = err.splitlines()
+            rejected = {name for name in names if any(f" {name}:" in line for line in errors)}
+            if rc and (
+                not rejected
+                or any(not any(f" {name}:" in line for name in rejected) for line in errors)
+            ):
+                raise ValueError(f"reset-failed: {err.strip()}")
+            rows.extend({"name": name, "changed": True} for name in names if name not in rejected)
+            if rc and any("not loaded" not in line for line in errors):
+                raise ValueError(f"reset-failed: {err.strip()}")
+    else:
+        units = (
+            user["units"]
+            if operation == "manage"
+            else [
+                {"name": name, "state": "restarted", "enabled": None} for name in names
+            ]
+        )
+        for unit in units:
+            apply(account, unit, check, rows)
 
 
 def main():
     """One module invocation, including all reset targets before any restart."""
+    units = {
+        "type": "list",
+        "elements": "dict",
+        "default": [],
+        "options": {
+            "name": {"type": "str", "required": True},
+            "enabled": {"type": "bool"},
+            "state": {
+                "type": "str",
+                "required": True,
+                "choices": ["started", "stopped", "reloaded", "restarted"],
+            },
+        },
+    }
     module = AnsibleModule(
         argument_spec={
             "operation": {
-                "type": "str",
-                "choices": ["manage", "reset", "restart"],
+                "choices": ["manage", "reload", "reset", "restart"],
                 "default": "manage",
             },
-            "names": {"type": "list", "elements": "str", "default": []},
-            "units": {
-                "type": "list",
-                "elements": "dict",
-                "default": [],
-                "options": {
-                    "name": {"type": "str", "required": True},
-                    "enabled": {"type": "bool"},
-                    "state": {
-                        "type": "str",
-                        "required": True,
-                        "choices": ["started", "stopped", "reloaded", "restarted"],
-                    },
-                },
-            },
+            "users": users_spec(
+                {
+                    "names": {"type": "list", "elements": "str", "default": []},
+                    "units": units,
+                }
+            ),
         },
         supports_check_mode=True,
     )
-    operation, names = module.params["operation"], module.params["names"]
-    results = []
-    if operation == "reset":
-        if names and not module.check_mode:
-            rc, _, err = systemctl(module, "reset-failed", "--", *names)
-            errors = [line for line in err.splitlines() if line.strip()]
-            if rc and (not errors or any("not loaded" not in line for line in errors)):
-                module.fail_json(msg=f"reset-failed: {err.strip()}")
-            results = [
-                {"name": name, "changed": not any(name in line for line in errors)}
-                for name in names
-            ]
-        else:
-            results = [{"name": name, "changed": False} for name in names]
-    else:
-        units = module.params["units"]
-        if operation == "restart":
-            units = [
-                {"name": name, "state": "restarted", "enabled": None} for name in names
-            ]
-        try:
-            for unit in units:
-                results.append(apply(module, unit))
-        except ValueError as error:
-            module.fail_json(
-                msg=str(error),
-                results=results,
-                changed=any(row["changed"] for row in results),
-            )
-    module.exit_json(changed=any(row["changed"] for row in results), results=results)
+    HostBatch().run_users(
+        module,
+        lambda account, user, rows: operate(
+            account, module.params["operation"], user, rows, module.check_mode
+        ),
+    )
 
 
 if __name__ == "__main__":

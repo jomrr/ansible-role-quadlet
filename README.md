@@ -76,9 +76,7 @@ Podman context.
 
 ```yaml
 collections:
-  - name: ansible.posix
   - name: community.general
-  - name: containers.podman
 ```
 
 ## Role Variables
@@ -192,8 +190,9 @@ quadlet_users: []
 
 ## Check Mode
 
-Directories, files, Podman secrets and unit states are compared in batches
-per service user. Check mode reports the affected paths or names without
+Each host compares directories, files, Podman secrets and unit states in
+separate batches across its service accounts. Check mode reports changes
+by user and path, secret name or unit without
 writing files, changing secrets or starting units. Use `--diff` to see each
 changed non-secret file; secret contents are never printed. Initial service-user
 creation uses `useradd` because `ansible.builtin.user` cannot request
@@ -215,8 +214,14 @@ defers only that timer.
 Generated container services are user services named `<name>.service` from
 `<name>.container`. Generated pod services default to `<name>-pod.service`
 from `<name>.pod`, unless the pod sets `service_name`. Build Quadlets generate
-`<name>-build.service`. The role renders every build, pod, container and
-timer for a service user before reloading the user manager once if needed.
+`<name>-build.service`. On each host the role prepares all accounts and
+directories, then validates every candidate containers.conf before installing
+any files. After updating the rootless secret stores it reloads only the
+affected managers (at most once each), resets start limits, restarts
+services, then applies the requested unit states. Private files are written
+under the owning account's UID; root-owned destinations require trusted parents.
+On failure, the host stops. The failed batch reports changes already made
+by service user; for secrets it reports names, never contents.
 It applies pod states before container states. Resources requested as
 `created` are written without starting or stopping their services.
 Timer enablement does not trigger additional manager reloads. Use

@@ -1,0 +1,13 @@
+---
+# role: quadlet
+# file: tasks/set_vars.yml
+
+- name: set_vars | Gather the package selection fact
+  ansible.builtin.setup:
+    gather_subset: ['!all', '!min', distribution]
+  when: ansible_facts.distribution is not defined
+
+- name: set_vars | Load distribution package additions
+  ansible.builtin.include_vars: "{{ __quadlet_platform_file if (role_path ~ '/vars/' ~ __quadlet_platform_file) is file else 'default.yml' }}"
+  vars:
+    __quadlet_platform_file: "{{ ansible_facts.distribution }}.yml"

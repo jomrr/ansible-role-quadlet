@@ -1,20 +1,33 @@
 #!/usr/bin/python
 """Converge only explicitly managed rootless Podman secrets, using stdin for values."""
 
+from typing import NoReturn
+
 from ansible.module_utils.basic import AnsibleModule
+from ansible.module_utils.quadlet_host import Account, HostBatch, users_spec
 
 
-def inventory(module, names):
-    """List metadata once; fetch contents only for the existing managed names, in one query."""
-    rc, listing, _ = module.run_command(
-        ["podman", "secret", "ls", "--format", "{{.Name}}"]
-    )
-    if rc:
-        module.fail_json(msg="Cannot list rootless Podman secrets")
-    existing = sorted(names.intersection(listing.splitlines()))
+class SecretModule(AnsibleModule):
+    """Do not echo arguments even when Ansible rejects them before processing starts."""
+
+    def fail_json(self, msg, **kwargs) -> NoReturn:
+        """Only batch failures carry a safe, user-specific message and progress."""
+        if "users" not in kwargs:
+            msg = "Each named secret requires exactly one of value or value_file"
+        super().fail_json(msg, **(kwargs | {"invocation": {}, "exception": None}))
+
+
+def inventory(account: Account, names):
+    """Fetch only managed secrets; never include command output in errors."""
+    if not names:
+        return {}
+    listing = account.run(["podman", "secret", "ls", "--format", "{{.Name}}"])
+    if listing.returncode:
+        raise ValueError("Cannot list rootless Podman secrets")
+    existing = sorted(names.intersection(listing.stdout.decode().splitlines()))
     if not existing:
         return {}
-    rc, output, _ = module.run_command(
+    inspection = account.run(
         [
             "podman",
             "secret",
@@ -24,80 +37,73 @@ def inventory(module, names):
             '{{printf "%x %x" .Spec.Name .SecretData}}',
             "--",
             *existing,
-        ],
-        expand_user_and_vars=False,
+        ]
     )
-    if rc:
-        module.fail_json(msg="Cannot inspect managed Podman secrets")
+    if inspection.returncode:
+        raise ValueError("Cannot inspect managed Podman secrets")
+    current = {}
     try:
-        # Formatting before JSON encoding preserves binary value_file bytes as well as text.
-        current = {}
-        for line in output.splitlines():
+        for line in inspection.stdout.decode("ascii").splitlines():
             name, value = line.split(" ", 1)
-            current[bytes.fromhex(name).decode("utf-8")] = bytes.fromhex(value)
+            current[bytes.fromhex(name).decode()] = bytes.fromhex(value)
     except ValueError:
-        module.fail_json(msg="Unexpected Podman secret inspection result")
+        raise ValueError("Unexpected Podman secret inspection result") from None
     if set(current) != set(existing):
-        module.fail_json(msg="Incomplete Podman secret inspection result")
+        raise ValueError("Incomplete Podman secret inspection result")
     return current
 
 
+def apply(account, secrets, rows, check):
+    """Only the account's child processes may open value_file or access its Podman store."""
+    current = inventory(account, {item["name"] for item in secrets})
+    for item in secrets:
+        name = item["name"]
+        if item["value_file"] is not None:
+            source = account.run(["/usr/bin/cat", "--", item["value_file"]])
+            if source.returncode:
+                raise ValueError(f"Cannot read value_file for secret {name}")
+            data = source.stdout
+        else:
+            try:
+                data = item["value"].encode("utf-8")
+            except UnicodeEncodeError:
+                raise ValueError(f"Invalid UTF-8 value for secret {name}") from None
+        different = current.get(name) != data
+        if different and not check:
+            process = account.run(
+                ["podman", "secret", "create", "--replace", "--", name, "-"], data=data
+            )
+            if process.returncode:
+                raise ValueError(f"Cannot set Podman secret {name}")
+        current[name] = data
+        rows.append({"name": name, "changed": different})
+
+
 def main():
-    """Never include Podman's raw inspection output, stdin or a source file in results."""
-    module = AnsibleModule(
-        argument_spec={
-            "secrets": {
-                "type": "list",
-                "elements": "dict",
-                "required": True,
-                "options": {
-                    "name": {"type": "str", "required": True},
-                    "value": {"type": "str", "no_log": True},
-                    "value_file": {"type": "path"},
-                },
-                "mutually_exclusive": [("value", "value_file")],
-                "required_one_of": [("value", "value_file")],
-            }
+    """Publish only secret identifiers, including when a later user fails."""
+    secrets = {
+        "type": "list",
+        "elements": "dict",
+        "required": True,
+        "options": {
+            "name": {"type": "str", "required": True},
+            "value": {"type": "str", "no_log": True},
+            "value_file": {"type": "path"},
         },
+        "mutually_exclusive": [("value", "value_file")],
+        "required_one_of": [("value", "value_file")],
+    }
+    module = SecretModule(
+        argument_spec={"users": users_spec({"secrets": secrets})},
         supports_check_mode=True,
         no_log=True,
     )
-    desired = module.params["secrets"]
-    current = inventory(module, {item["name"] for item in desired}) if desired else {}
-    results, changed = [], []
-    for item in desired:
-        name = item["name"]
-        if item["value_file"] is not None:
-            try:
-                with open(item["value_file"], "rb") as stream:
-                    data = stream.read()
-            except OSError:
-                module.fail_json(
-                    msg=f"Cannot read value_file for secret {name}",
-                    changed=bool(changed),
-                    names=changed,
-                )
-        else:
-            data = item["value"].encode("utf-8")
-        different = current.get(name) != data
-        if different:
-            if not module.check_mode:
-                rc, _, _ = module.run_command(
-                    ["podman", "secret", "create", "--replace", "--", name, "-"],
-                    data=data,
-                    binary_data=True,
-                    expand_user_and_vars=False,
-                )
-                if rc:
-                    module.fail_json(
-                        msg=f"Cannot set Podman secret {name}",
-                        changed=bool(changed),
-                        names=changed,
-                    )
-            current[name] = data
-            changed.append(name)
-        results.append({"name": name, "changed": different})
-    module.exit_json(changed=bool(changed), names=changed, results=results)
+    HostBatch().run_users(
+        module,
+        lambda account, user, rows: apply(
+            account, user["secrets"], rows, module.check_mode
+        ),
+    )
 
 
 if __name__ == "__main__":

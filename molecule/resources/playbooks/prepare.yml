@@ -168,6 +168,6 @@
           Type=oneshot
           RemainAfterExit=yes
           ExecStart=/bin/sh -c 'echo start >> %h/%n.starts'
-      loop: "{{ __quadlet_restart_test_units }}"
+      loop: "{{ __quadlet_restart_test_units + ['restart-test-guard'] }}"
       loop_control:
         loop_var: __quadlet_test_unit

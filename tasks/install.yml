@@ -1,0 +1,10 @@
+---
+# role: quadlet
+# file: tasks/install.yml
+
+- name: install | Install Podman packages
+  become: true
+  become_user: root
+  ansible.builtin.package:
+    name: "{{ __quadlet_packages + __quadlet_platform_packages }}"
+    state: present

@@ -7,8 +7,8 @@ __quadlet_packages:
   - podman
   - fuse-overlayfs
 
-__quadlet_jobs: "{{ __quadlet_user | quadlet_jobs }}"
-__quadlet_containers_conf: "{{ __quadlet_user.containers_conf | default(quadlet_containers_conf) }}"
+__quadlet_account_specs: "{{ quadlet_users | quadlet_account_specs }}"
+__quadlet_accounts: "{{ __quadlet_service_users.results | quadlet_existing_accounts }}"
 
 # Single-value container keys rendered directly by the role.
 __quadlet_reserved_container_options:

@@ -1,14 +1,17 @@
 #!/usr/bin/python
-"""Converge one user's directories or files before dropping root for user-owned paths."""
+"""Converge host-wide path batches with one permanently deprivileged worker per user."""
 
+import contextlib
+import io
+import json
 import os
-import pwd
 import stat
-import subprocess
 import tempfile
+from pathlib import Path
 
 from ansible.module_utils.basic import AnsibleModule
 from ansible.module_utils.common.json import Direction, get_module_encoder
+from ansible.module_utils.quadlet_host import Account, HostBatch, users_spec
 
 
 class PathModule(AnsibleModule):
@@ -20,66 +23,70 @@ class PathModule(AnsibleModule):
         return self._diff
 
 
-def drop_privileges(name):
-    """Irreversibly become the owner before accessing any user-controlled paths."""
-    account = pwd.getpwnam(name)
-    if os.getuid() != account.pw_uid:
-        # AnsiballZ runs from a root-private zip. Load the standard module reply codec
-        # before the permanent UID drop; do not make that zip readable by the user.
-        get_module_encoder("legacy", Direction.MODULE_TO_CONTROLLER)
-        os.initgroups(name, account.pw_gid)
-        os.setgid(account.pw_gid)
-        os.setuid(account.pw_uid)
-
-
-def validate(module, item):
-    """Check the candidate as its owner before any root or user files are published."""
-    account = pwd.getpwnam(module.params["user"])
-    env = os.environ.copy()
-    # PAM can set these to root's directories. Podman must derive them from user HOME.
-    for key in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
-        env.pop(key, None)
-    env.update(
-        HOME=account.pw_dir,
-        USER=account.pw_name,
-        LOGNAME=account.pw_name,
-        XDG_RUNTIME_DIR=f"/run/user/{account.pw_uid}",
-        DBUS_SESSION_BUS_ADDRESS=f"unix:path=/run/user/{account.pw_uid}/bus",
-        CONTAINERS_CONF_OVERRIDE="/dev/stdin",
-    )
-    # Podman reopens /dev/stdin. A pipe created by root cannot be reopened by the
-    # service user; supply only the candidate bytes in a private anonymous file.
+def validate(module, account, item, batch):
+    """Preflight every user's candidate before the first destination is opened."""
     with os.fdopen(os.memfd_create("containers.conf"), "w+b") as candidate:
         candidate.write(item["content"].encode("utf-8"))
         candidate.seek(0)
         os.fchmod(candidate.fileno(), 0o400)
-        os.fchown(candidate.fileno(), account.pw_uid, account.pw_gid)
-        result = subprocess.run(
+        os.fchown(candidate.fileno(), account.entry.pw_uid, account.entry.pw_gid)
+        result = account.run(
             ["/usr/bin/podman", "--help"],
             stdin=candidate,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
-            check=False,
-            user=account.pw_uid,
-            group=account.pw_gid,
-            extra_groups=os.getgrouplist(account.pw_name, account.pw_gid),
-            cwd=account.pw_dir,
-            env=env,
+            env={"CONTAINERS_CONF_OVERRIDE": "/dev/stdin"},
         )
     if result.returncode:
-        module.fail_json(
-            msg=f"Invalid containers.conf: {item['path']}",
+        batch.fail(
+            module,
+            account.entry.pw_name,
+            f"Invalid containers.conf: {item['path']}",
             stderr=result.stderr.decode("utf-8", "replace"),
         )
 
 
-def by_privilege(items, user):
-    """All privileged operations finish before the permanent drop in this module process."""
-    yield from (item for item in items if not item["user_scope"])
-    scoped = [item for item in items if item["user_scope"]]
-    if scoped and user:
-        drop_privileges(user)
-    yield from scoped
+def trusted_parent(path, links=0):
+    """Resolve only root-controlled components, in traversal order, including symlinks."""
+    if path == path.parent:
+        return path, False
+    parent, shared = trusted_parent(path.parent, links)
+    if path.name == "..":  # A root-owned relative symlink can point to e.g. ../run.
+        return trusted_parent(parent.parent, links)
+    node = parent / path.name
+    try:
+        info = node.lstat()
+    except FileNotFoundError:
+        if shared:
+            raise ValueError(f"{node}: unsafe creation in shared {parent}") from None
+        return node, False
+    if info.st_uid != 0:
+        raise ValueError(f"{node}: ancestor is not owned by root")
+    if stat.S_ISLNK(info.st_mode):
+        if links >= 40:
+            raise ValueError(f"{node}: too many symbolic links")
+        return trusted_parent(parent / node.readlink(), links + 1)
+    writable = bool(info.st_mode & 0o022)
+    if not stat.S_ISDIR(info.st_mode) or (writable and not info.st_mode & stat.S_ISVTX):
+        raise ValueError(f"{node}: unsafe ancestor of privileged destination")
+    # In a sticky directory only an already existing root-owned entry is stable.
+    return node, writable
+
+
+def trusted_destination(item):
+    """Never traverse a service-controlled ancestor in a privileged operation."""
+    path = Path(item["path"])
+    if not path.is_absolute() or ".." in path.parts:
+        raise ValueError(f"{path}: privileged path must be absolute without '..'")
+    parent, shared = trusted_parent(path.parent)
+    if item.get("create_only") and not shared:
+        return
+    try:
+        info = (parent / path.name).lstat()
+    except FileNotFoundError:
+        if shared:
+            raise ValueError(f"{path}: unsafe creation in shared {parent}") from None
+        return
+    if info.st_uid != 0 or stat.S_ISLNK(info.st_mode) or info.st_mode & 0o022:
+        raise ValueError(f"{path}: privileged destination is not root-controlled")
 
 
 def attributes(module, item, path, diff):
@@ -102,7 +109,7 @@ def item_spec():
     }
 
 
-def ensure(module, item):
+def ensure(module, item, row):
     """Never traverse or repair an existing creation-only data directory."""
     path = item["path"]
     if item["create_only"]:
@@ -137,6 +144,7 @@ def ensure(module, item):
         return True
     for directory in reversed(missing):
         os.mkdir(directory, int(item["mode"], 8))
+        row["changed"] = True
         attributes(module, item, directory, {})
     return bool(missing) or attributes(module, item, path, {})
 
@@ -169,13 +177,11 @@ def replace(module, path, data):
             os.unlink(temporary)
 
 
-def converge(module, item):
+def converge(module, item, result, changes, *, preview=False):
     """Return the item result and independent content and metadata diffs."""
     path = item["path"]
-    old = previous(path)
+    old = None if preview else previous(path)
     new = item["content"].encode("utf-8")
-    result = {"path": path, "changed": old != new}
-    changes = []
     if old is None and module.show_diff and not new:
         changes.append(
             {
@@ -183,7 +189,13 @@ def converge(module, item):
                 "after": {"path": path, "state": "file", "mode": item["mode"]},
             }
         )
-    if result["changed"]:
+    if old != new:
+        if not module.check_mode:
+            if old is not None and item["backup"]:
+                result["backup_file"] = module.backup_local(path)
+                result["changed"] = True
+            replace(module, path, new)
+        result["changed"] = True
         if module.show_diff and (old or new):
             changes.append(
                 {
@@ -193,24 +205,107 @@ def converge(module, item):
                     "after": item["content"],
                 }
             )
-        if not module.check_mode:
-            if old is not None and item["backup"]:
-                result["backup_file"] = module.backup_local(path)
-            replace(module, path, new)
     if old is not None or not module.check_mode:
         diff = {"before": {"path": path}, "after": {"path": path}}
         if attributes(module, item, path, diff):
             result["changed"] = True
             if module.show_diff:
                 changes.append(diff)
-    return result, changes
+
+
+def process_items(module, items, operation, progress, preview=False):
+    """Collect per-path results before moving on to the next destination."""
+    for item in items:
+        if not item["user_scope"]:
+            trusted_destination(item)
+        row = {"path": item["path"], "changed": False}
+        progress["rows"].append(row)
+        if operation == "directories":
+            row["changed"] = ensure(module, item, row)
+        else:
+            converge(module, item, row, progress["diff"], preview=preview)
+
+
+def worker(module, user, operation, stream):
+    """Only nonsecret manifests enter this process. Drop root permanently before home access."""
+    progress = {"rows": [], "diff": [], "error": ""}
+    output = io.StringIO()
+    try:
+        # File helpers may call fail_json. Keep their Ansible protocol out of the parent stream.
+        with contextlib.redirect_stdout(output):
+            items = user["items"]
+            if user["preview"]:
+                if (
+                    not module.check_mode
+                    or operation != "files"
+                    or any(not i["user_scope"] for i in items)
+                ):
+                    raise ValueError(
+                        "Missing-account previews accept only private files in check mode"
+                    )
+                process_items(module, items, operation, progress, preview=True)
+            else:
+                account = Account.resolve(user["name"])
+                process_items(
+                    module,
+                    (i for i in items if not i["user_scope"]),
+                    operation,
+                    progress,
+                )
+                get_module_encoder("legacy", Direction.MODULE_TO_CONTROLLER)
+                account.assume()
+                process_items(
+                    module, (i for i in items if i["user_scope"]), operation, progress
+                )
+    except (OSError, KeyError, ValueError) as error:
+        progress["error"] = str(error)
+    except SystemExit:
+        progress["error"] = json.loads(output.getvalue())["msg"]
+    json.dump(progress, stream, ensure_ascii=True)
+
+
+def run_worker(module, user, operation):
+    """A private pipe carries JSON only; never unpickle data from a service UID as root."""
+    reader, writer = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(reader)
+        try:
+            with os.fdopen(writer, "w", encoding="utf-8") as stream:
+                worker(module, user, operation, stream)
+        finally:
+            os._exit(0)
+    os.close(writer)
+    try:
+        with os.fdopen(reader, encoding="utf-8") as stream:
+            return json.load(stream)
+    finally:
+        os.waitpid(pid, 0)
+
+
+def record(batch, user, progress):
+    """Derive handler effects only from this user's manifest and reported changed paths."""
+    rows = progress["rows"]
+    changed = {row["path"] for row in rows if row["changed"]}
+    items = (
+        [] if user["preview"] else [i for i in user["items"] if i["path"] in changed]
+    )
+    batch.record(
+        user["name"],
+        rows,
+        "path",
+        effects=sorted({e for i in items for e in i["effects"]}),
+        pending=sorted({i["pending"] for i in items if i["pending"]}),
+    )
+    batch.diffs.extend(progress["diff"])
 
 
 def main():
     """Only non-sensitive files may be passed to this diff-capable module."""
     options = dict(
         item_spec(),
-        content={"type": "str", "required": True},
+        content={"type": "str"},
+        create_only={"type": "bool", "default": False},
         backup={"type": "bool", "default": False},
         validate={"type": "bool", "default": False},
         effects={"type": "list", "elements": "str", "default": []},
@@ -218,54 +313,41 @@ def main():
     )
     module = PathModule(
         argument_spec={
-            "user": {"type": "str"},
-            "directories": {
-                "type": "list",
-                "elements": "dict",
-                "options": dict(
-                    item_spec(), create_only={"type": "bool", "default": False}
-                ),
-            },
-            "files": {"type": "list", "elements": "dict", "options": options},
+            "operation": {"choices": ["directories", "files"], "required": True},
+            "users": users_spec(
+                {
+                    "preview": {"type": "bool", "default": False},
+                    "items": {
+                        "type": "list",
+                        "elements": "dict",
+                        "required": True,
+                        "options": options,
+                    },
+                }
+            ),
         },
         supports_check_mode=True,
-        mutually_exclusive=[("directories", "files")],
-        required_one_of=[("directories", "files")],
     )
-    results, paths, diffs, events, pending = [], [], [], set(), set()
+    batch = HostBatch()
+    users = module.params["users"]
+    name = ""
     try:
-        directories = module.params["directories"] is not None
-        items = module.params["directories"] if directories else module.params["files"]
-        for candidate in items:
-            if candidate.get("validate"):
-                validate(module, candidate)
-        for item in by_privilege(items, module.params["user"]):
-            if directories:
-                row, changes = (
-                    {"path": item["path"], "changed": ensure(module, item)},
-                    [],
-                )
-            else:
-                row, changes = converge(module, item)
-            results.append(row)
-            if row["changed"]:
-                paths.append(row["path"])
-                events.update(item.get("effects", []))
-                if item.get("pending"):
-                    pending.add(item["pending"])
-                diffs.extend(changes)
-    except (OSError, KeyError) as error:
-        module.fail_json(
-            msg=str(error), paths=paths, results=results, changed=bool(paths)
-        )
-    module.exit_json(
-        changed=bool(paths),
-        results=results,
-        paths=paths,
-        diff=diffs,
-        effects=sorted(events),
-        pending=sorted(pending),
-    )
+        for user in users:
+            name = user["name"]
+            for item in user["items"]:
+                if module.params["operation"] == "files" and item["content"] is None:
+                    raise ValueError(f"{item['path']}: missing file content")
+                if item["validate"]:
+                    validate(module, Account.resolve(name), item, batch)
+        for user in users:
+            name = user["name"]
+            progress = run_worker(module, user, module.params["operation"])
+            record(batch, user, progress)
+            if progress["error"]:
+                batch.fail(module, name, progress["error"])
+    except (OSError, KeyError, ValueError) as error:
+        batch.fail(module, name, str(error))
+    module.exit_json(**batch.result())
 
 
 if __name__ == "__main__":

@@ -9,13 +9,18 @@
   vars:
     quadlet_prune_timer: "{{ __quadlet_restart_case.prune_timer }}"
     quadlet_users:
+      - name: quadlet_vikunja
+        uid: 901
+        containers: ["{{ __quadlet_guard_container }}"]
       - "{{ __quadlet_restart_test_user }}"
 
 - name: Assert only the selected resource changed in this deployment
   ansible.builtin.assert:
     that:
-      - __quadlet_files.paths == __quadlet_restart_case.paths | default([])
-      - __quadlet_secret_batch.names == __quadlet_restart_case.names | default([])
+      - >-
+        __quadlet_files.changes == ({'quadlet_restart': __quadlet_restart_case.paths} if __quadlet_restart_case.paths is defined else {})
+      - >-
+        __quadlet_secret_batch.changes == ({'quadlet_restart': __quadlet_restart_case.names} if __quadlet_restart_case.names is defined else {})
   when: __quadlet_restart_case.starts > 1
 
 - name: Verify the prune timer after deployment

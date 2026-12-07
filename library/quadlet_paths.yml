@@ -15,90 +15,78 @@ DOCUMENTATION:
       support: partial
       details: Only non-secret files return content and permission differences.
   options:
-    user:
-      description: Service account to assume permanently before accessing its private paths.
+    operation:
+      description: Which kind of resources to converge.
+      choices: [directories, files]
+      required: true
       type: str
-    directories:
-      description: Directories to prepare, mutually exclusive with files.
+    users:
+      description: Ordered batches for service accounts on this host.
       type: list
       elements: dict
+      required: true
       suboptions:
-        path:
-          description: Destination path.
-          type: path
-        mode:
-          description: Octal permission bits.
+        name:
+          description: Service account name.
           type: str
-        owner:
-          description: Optional enforced owner.
-          type: str
-        group:
-          description: Optional enforced group.
-          type: str
-        user_scope:
-          description: Access after switching to the service account.
+          required: true
+        preview:
+          description: Render job file diffs for a missing account without accessing its home.
           type: bool
-        create_only:
-          description: Do not touch existing data directories.
-          type: bool
-    files:
-      description: Rendered non-secret files, mutually exclusive with directories.
-      type: list
-      elements: dict
-      suboptions:
-        path:
-          description: Destination path.
-          type: path
-        mode:
-          description: Octal permission bits.
-          type: str
-        owner:
-          description: Optional enforced owner.
-          type: str
-        group:
-          description: Optional enforced group.
-          type: str
-        user_scope:
-          description: Access after switching to the service account.
-          type: bool
-        content:
-          description: Exact file contents.
-          type: str
-        backup:
-          description: Back up changed contents.
-          type: bool
-        validate:
-          description: Validate the candidate using Podman before replacement.
-          type: bool
-        effects:
-          description: Handler effects for this changed path.
+          default: false
+        items:
+          description: Directories or non-secret files for this account.
           type: list
-          elements: str
-        pending:
-          description: Unit or timer group affected by an uninstalled preview.
-          type: str
+          elements: dict
+          required: true
+          suboptions:
+            path:
+              description: Destination path.
+              type: path
+            mode:
+              description: Octal permission bits.
+              type: str
+            owner:
+              description: Optional enforced owner.
+              type: str
+            group:
+              description: Optional enforced group.
+              type: str
+            user_scope:
+              description: Access after switching to the service account.
+              type: bool
+            content:
+              description: Exact file contents.
+              type: str
+            backup:
+              description: Back up changed contents.
+              type: bool
+            validate:
+              description: Validate the candidate using Podman before replacement.
+              type: bool
+            effects:
+              description: Handler effects for this changed path.
+              type: list
+              elements: str
+            pending:
+              description: Unit or timer group affected by an uninstalled preview.
+              type: str
+            create_only:
+              description: Never change an existing data directory.
+              type: bool
 EXAMPLES: |-
-  - name: Converge a batch of Quadlet directories or non-secret files
+  - name: Prepare directory batches
     quadlet_paths:
-      directories: [{path: /srv/quadlet, owner: root, group: root, mode: '0755'}]
+      operation: directories
+      users:
+        - name: app
+          items: [{path: /srv/quadlet, owner: root, group: root, mode: '0755'}]
 RETURN:
-  results:
-    description: Per-path change flags and optional backup_file.
-    type: list
-    elements: dict
+  users:
+    description: Per-user item outcomes, handler effects and pending units.
+    type: dict
     returned: always
-  paths:
-    description: Changed paths.
-    type: list
-    elements: str
-    returned: always
-  effects:
-    description: Handler effects of changed files.
-    type: list
-    elements: str
-    returned: always
-  pending:
-    description: Changed unit names or timer group identifiers.
-    type: list
-    elements: str
+  changes:
+    description: Changed paths keyed by service user.
+    type: dict
     returned: always
