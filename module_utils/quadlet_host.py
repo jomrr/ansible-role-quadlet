@@ -2,8 +2,36 @@
 
 import os
 import pwd
+import stat
 import subprocess
 from dataclasses import dataclass
+
+
+def trusted_parent(path, links=0):
+    """Resolve only root-controlled components, in traversal order, including symlinks."""
+    if path == path.parent:
+        return path, False
+    parent, shared = trusted_parent(path.parent, links)
+    if path.name == "..":  # A root-owned relative symlink can point to e.g. ../run.
+        return trusted_parent(parent.parent, links)
+    node = parent / path.name
+    try:
+        info = node.lstat()
+    except FileNotFoundError:
+        if shared:
+            raise ValueError(f"{node}: unsafe creation in shared {parent}") from None
+        return node, False
+    if info.st_uid != 0:
+        raise ValueError(f"{node}: ancestor is not owned by root")
+    if stat.S_ISLNK(info.st_mode):
+        if links >= 40:
+            raise ValueError(f"{node}: too many symbolic links")
+        return trusted_parent(parent / node.readlink(), links + 1)
+    writable = bool(info.st_mode & 0o022)
+    if not stat.S_ISDIR(info.st_mode) or (writable and not info.st_mode & stat.S_ISVTX):
+        raise ValueError(f"{node}: unsafe ancestor of privileged destination")
+    # In a sticky directory only an already existing root-owned entry is stable.
+    return node, writable
 
 
 @dataclass(frozen=True)

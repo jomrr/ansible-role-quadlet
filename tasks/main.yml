@@ -12,14 +12,18 @@
   ansible.builtin.import_tasks: install.yml
 
 - name: Prepare service accounts and user managers
-  ansible.builtin.import_tasks: user.yml
+  become: true
+  become_user: root
+  quadlet_accounts:
+    users: "{{ quadlet_users | quadlet_account_specs }}"
+  register: __quadlet_bootstrap
 
 - name: Prepare directories for all users
   become: true
   become_user: root
   quadlet_paths:
     operation: directories
-    users: "{{ quadlet_users | quadlet_directory_batches(__quadlet_accounts, quadlet_base_dir, quadlet_containers_conf) }}"
+    users: "{{ quadlet_users | quadlet_directory_batches(__quadlet_bootstrap.accounts, quadlet_base_dir, quadlet_containers_conf) }}"
 
 - name: Validate candidates and install files for all users
   become: true
@@ -37,7 +41,8 @@
   become: true
   become_user: root
   quadlet_secrets:
-    users: "{{ quadlet_users | quadlet_secret_batches(__quadlet_accounts) }}"
+    users: "{{ quadlet_users | quadlet_secret_batches(__quadlet_bootstrap.accounts) }}"
+  no_log: true
   register: __quadlet_secret_batch
   notify:
     - reset start limits
@@ -51,5 +56,5 @@
   become_user: root
   quadlet_units:
     users: >-
-      {{ quadlet_users | quadlet_unit_batches(__quadlet_accounts, quadlet_autoupdate_timer,
+      {{ quadlet_users | quadlet_unit_batches(__quadlet_bootstrap.accounts, quadlet_autoupdate_timer,
          quadlet_prune_timer, __quadlet_files.users if ansible_check_mode else {}) }}

@@ -111,6 +111,27 @@
         loop_var: __quadlet_login_def
         label: "{{ __quadlet_login_def.key }}"
 
+    - name: Seed an existing service account with a different home and shell
+      become: true
+      become_user: root
+      ansible.builtin.command:
+        argv:
+          - useradd
+          - --system
+          - --add-subids-for-system
+          - --user-group
+          - --uid
+          - '902'
+          - --home-dir
+          - /var/lib/quadlet-before
+          - --shell
+          - /bin/sh
+          - --no-create-home
+          - quadlet_restart
+      register: __quadlet_seed
+      changed_when: __quadlet_seed.rc == 0
+      failed_when: __quadlet_seed.rc not in [0, 9]
+
     - name: "QUADLET | Create image build test context"
       become: true
       become_user: root

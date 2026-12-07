@@ -190,19 +190,19 @@ quadlet_users: []
 
 ## Check Mode
 
-Each host compares directories, files, Podman secrets and unit states in
-separate batches across its service accounts. Check mode reports changes
-by user and path, secret name or unit without
-writing files, changing secrets or starting units. Use `--diff` to see each
-changed non-secret file; secret contents are never printed. Initial service-user
-creation uses `useradd` because `ansible.builtin.user` cannot request
-subordinate IDs for system accounts.
+Each host prepares its service accounts in one call. It reports changed
+steps by user: group, account creation, account attributes, home creation,
+linger and the user manager. Changing the home setting does not move the
+previous home's contents or replace an existing home.
+Check mode predicts changes without writing files, changing accounts or
+secrets, enabling linger or starting units. Use `--diff` to see each
+changed non-secret file.
 
 When a service user does not exist, check mode predicts its creation and
 previews scheduled job unit files with `--diff`, without starting a user
 manager.
-Other user-dependent tasks are skipped: the user module does not return
-a UID for a simulated creation, even when `uid` is explicitly configured.
+Other user-dependent tasks are skipped: only UIDs read from the host are
+used, even when `uid` is explicitly configured.
 Existing service users continue through
 the user-dependent tasks in check mode, including in mixed user lists.
 Units whose Quadlets would change cannot be loaded from a preview. Changed
@@ -220,8 +220,8 @@ any files. After updating the rootless secret stores it reloads only the
 affected managers (at most once each), resets start limits, restarts
 services, then applies the requested unit states. Private files are written
 under the owning account's UID; root-owned destinations require trusted parents.
-On failure, the host stops. The failed batch reports changes already made
-by service user; for secrets it reports names, never contents.
+On failure, the host stops. Each batch records changes already made by
+service user; the secret batch records names, never contents.
 It applies pod states before container states. Resources requested as
 `created` are written without starting or stopping their services.
 Timer enablement does not trigger additional manager reloads. Use
@@ -268,6 +268,12 @@ another target. Disabled items cannot set `install_options.WantedBy`.
   applications that cannot consume file-based secrets.
 - Podman secrets are updated only when their supplied `value` or `value_file`
   content differs.
+- The secret-writing task uses `no_log`. Its module result records changed names
+  by service user for the handlers. The normal play output shows the task
+  status, not its arguments or result; there is no separate report. Keep
+  secret-bearing inputs in inventory or play variables, not literal role
+  parameters: Ansible can display parameters of the calling play before the role
+  runs.
 - Docker Compose-specific escaping rules for `$` are not applied to
   EnvironmentFiles or Quadlet templates.
 

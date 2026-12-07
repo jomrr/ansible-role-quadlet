@@ -1,0 +1,56 @@
+---
+# role: quadlet
+# file: library/quadlet_accounts.yml
+
+DOCUMENTATION:
+  module: quadlet_accounts
+  short_description: Prepare rootless service accounts and start their user managers
+  description:
+    - Converge system groups, accounts with subordinate IDs at creation, account attributes, homes, linger and user managers.
+    - An existing home is not moved, recursively repaired or replaced.
+  author: Jonas Mauer
+  attributes:
+    check_mode:
+      support: full
+    diff_mode:
+      support: none
+  options:
+    users:
+      description: Ordered service accounts on this host.
+      type: list
+      elements: dict
+      required: true
+      suboptions:
+        name:
+          description: Service account and primary system group.
+          type: str
+          required: true
+        uid:
+          description: Optional fixed UID.
+          type: int
+        home:
+          description: Home directory, defaulting to /var/lib/<name>.
+          type: path
+        shell:
+          description: Login shell.
+          type: str
+          default: /usr/sbin/nologin
+EXAMPLES: |-
+  - name: Prepare service accounts
+    become: true
+    become_user: root
+    quadlet_accounts:
+      users: [{name: app}]
+RETURN:
+  accounts:
+    description: Host-observed UID and home keyed by account name. Predicted new accounts have no entry.
+    type: dict
+    returned: always
+  changes:
+    description: Completed or predicted steps (group, account, attributes, home, linger, manager) by changed user.
+    type: dict
+    returned: always
+  users:
+    description: Per-user step results, including progress before the first error.
+    type: dict
+    returned: always

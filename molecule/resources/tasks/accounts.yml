@@ -1,0 +1,42 @@
+---
+# role: quadlet
+# file: molecule/resources/tasks/accounts.yml
+
+- name: Preview a UID change and a scheduled job for an absent account
+  ansible.builtin.include_role:
+    name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
+    apply:
+      check_mode: true
+      diff: true
+  vars:
+    quadlet_users:
+      - name: quadlet_restart
+        uid: 917
+      - name: quadlet_preview
+        uid: 918
+        containers:
+          - name: preview
+            image: localhost/preview:unused
+            state: created
+            environment_file: /srv/containers/preview/env/preview.env
+            secrets: []
+            jobs:
+              - name: probe
+                command: [/bin/true]
+
+- name: Read the actual account database after the preview
+  ansible.builtin.getent:
+    database: passwd
+
+- name: Check corrected attributes, host-observed UID and new-account job diffs
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.getent_passwd.quadlet_restart[1] == '902'
+      - ansible_facts.getent_passwd.quadlet_restart[4:] == ['/var/lib/quadlet_restart', '/usr/sbin/nologin']
+      - "'quadlet_preview' not in ansible_facts.getent_passwd"
+      - "__quadlet_bootstrap.accounts == {'quadlet_restart': {'uid': 902, 'home': '/var/lib/quadlet_restart'}}"
+      - "__quadlet_bootstrap.changes == {'quadlet_restart': ['attributes'], 'quadlet_preview': ['group', 'account']}"
+      - >-
+        __quadlet_files.diff | map(attribute='after_header') | map('basename') | list
+        == ['preview-probe.service', 'preview-probe.timer']
+    quiet: true

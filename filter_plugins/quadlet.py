@@ -208,19 +208,10 @@ def quadlet_restart_units(user):
 
 
 def quadlet_account_specs(users):
-    """Only account metadata may enter a visible bootstrap loop result."""
+    """Only non-secret account settings may enter the privileged bootstrap task."""
     return [
         {k: u[k] for k in ("name", "uid", "home", "shell") if k in u} for u in users
     ]
-
-
-def quadlet_existing_accounts(results):
-    """A simulated new account has no real UID, even if its requested UID is explicit."""
-    return {
-        r["__quadlet_account"]["name"]: {"uid": r["uid"], "home": r["home"]}
-        for r in results
-        if "uid" in r
-    }
 
 
 def quadlet_calendars(users):
@@ -332,7 +323,6 @@ class FilterModule:
                     quadlet_jobs,
                     quadlet_calendars,
                     quadlet_account_specs,
-                    quadlet_existing_accounts,
                     quadlet_directory_batches,
                     quadlet_secret_batches,
                     quadlet_unit_batches,

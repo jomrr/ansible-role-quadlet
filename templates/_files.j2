@@ -1,13 +1,13 @@
 {# Collect per-user file manifests in one render; individual files retain their template metadata. #}
 {%- set batches = [] -%}
-{%- set accounts = __quadlet_accounts -%}
+{%- set accounts = __quadlet_bootstrap.accounts -%}
 {%- set reload = ['reload user manager'] -%}
 {%- set restart = ['restart user services'] -%}
 {%- for user in quadlet_users -%}
 {%- set account = accounts.get(user.name) -%}
 {%- set conf = user.containers_conf | default(quadlet_containers_conf) -%}
 {%- set files = [] -%}
-{%- set home = user.home | default('/var/lib/' ~ user.name) -%}
+{%- set home = account.home if account else user.home | default('/var/lib/' ~ user.name) -%}
 {%- set unit_dir = home ~ '/.config/systemd/user/' -%}
 {%- macro file(path, mode, src='', context=none, content='', owner=none, group=none,
                user_scope=false, backup=false, effects=(), pending='', validate=false) -%}

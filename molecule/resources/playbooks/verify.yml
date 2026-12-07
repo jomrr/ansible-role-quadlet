@@ -16,6 +16,9 @@
     __quadlet_verify_vaultwarden_exec_start_pre: >-
       ExecStartPre=/bin/bash -c 'until pg_isready -h POSTGRES_PUBLIC_IP -p 5432 -U vaultwarden; do sleep 10; done;'
   tasks:
+    - name: Verify real account correction and mixed check-mode predictions
+      ansible.builtin.import_tasks: ../tasks/accounts.yml
+
     - name: "QUADLET | Stat Vikunja Pod Quadlet"
       ansible.builtin.stat:
         path: "{{ __quadlet_verify_vikunja_pod }}"
@@ -181,6 +184,7 @@
           - "'molecule-service-secret' not in (__quadlet_result.content | b64decode)"
           - "'molecule-admin-token' not in (__quadlet_result.content | b64decode)"
         fail_msg: "Unexpected content in {{ __quadlet_result.source }}"
+      no_log: true
       loop: "{{ __quadlet_verify_files.results }}"
       loop_control:
         loop_var: __quadlet_result
