@@ -38,45 +38,23 @@
 - name: "QUADLET | Configure service user resources"
   when: not ansible_check_mode or __quadlet_service_user.uid is defined
   block:
-    - name: "QUADLET | Initialize service user state"
+    - name: user | Snapshot the current user for the handlers
       ansible.builtin.set_fact:
-        __quadlet_handler_user:
-          name: "{{ __quadlet_user.name }}"
-          pods: >-
-            {{
-              __quadlet_user.pods | default([])
-              | map('dict2items')
-              | map('selectattr', 'key', 'in', ['name', 'service_name', 'state'])
-              | map('items2dict')
-              | list
-            }}
-          containers: >-
-            {{
-              __quadlet_user.containers | default([])
-              | map('dict2items')
-              | map('selectattr', 'key', 'in', ['name', 'state', 'pod', 'start_with_pod'])
-              | map('items2dict')
-              | list
-            }}
+        __quadlet_handler_user: "{{ __quadlet_user.name }}"
+        __quadlet_restart_units: "{{ __quadlet_user | quadlet_restart_units }}"
         __quadlet_user_systemd_env:
           DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __quadlet_service_user.uid }}/bus"
-          HOME: "{{ __quadlet_user.home | default('/var/lib/' ~ __quadlet_user.name) }}"
+          HOME: "{{ __quadlet_service_user.home }}"
           XDG_RUNTIME_DIR: "/run/user/{{ __quadlet_service_user.uid }}"
 
-    - name: "QUADLET | Ensure rootless user Quadlet directories exist"
+    - name: user | Prepare all directories
       become: true
       become_user: root
-      ansible.builtin.file:
-        path: "{{ __quadlet_directory }}"
-        owner: root
-        group: root
-        mode: "0755"
-        state: directory
-      loop:
-        - /etc/containers/systemd/users
-        - "/etc/containers/systemd/users/{{ __quadlet_service_user.uid }}"
-      loop_control:
-        loop_var: __quadlet_directory
+      quadlet_paths:
+        user: "{{ __quadlet_user.name }}"
+        directories: >-
+          {{ __quadlet_user | quadlet_directories(__quadlet_service_user.uid, __quadlet_service_user.home,
+             quadlet_base_dir, __quadlet_containers_conf) }}
 
     - name: "QUADLET | Enable linger for service user"
       become: true
@@ -95,110 +73,39 @@
         name: "user@{{ __quadlet_service_user.uid }}.service"
         state: started
 
-    # Render once so the bytes Podman validates are exactly the bytes installed.
-    - name: "user | Configure rootless Podman options"
-      ansible.builtin.include_tasks: containers_conf.yml
-      vars:
-        __quadlet_containers_conf: "{{ __quadlet_user.containers_conf | default(quadlet_containers_conf) }}"
-        __quadlet_conf_path: "{{ __quadlet_service_user.home }}/.config/containers/containers.conf.d/90-quadlet.conf"
-      loop: "{{ query('ansible.builtin.template', 'containers.conf.j2', template_vars={'template_destpath': __quadlet_conf_path}) }}"
-      loop_control:
-        loop_var: __quadlet_conf_content
-        label: "{{ __quadlet_user.name }}"
-      when: __quadlet_containers_conf | length > 0
+# A simulated new account has no UID: preview only its job units as the login user.
+- name: user | Install configuration files and units
+  become: "{{ __quadlet_service_user.uid is defined }}"
+  become_user: root
+  quadlet_paths:
+    user: "{{ __quadlet_user.name if __quadlet_service_user.uid is defined else omit }}"
+    files: "{{ lookup('ansible.builtin.template', '_files.j2') }}"
+  register: __quadlet_files
 
-    - name: "QUADLET | Configure image builds"
-      ansible.builtin.include_tasks: build.yml
-      loop: "{{ __quadlet_user.builds | default([]) }}"
-      loop_control:
-        loop_var: __quadlet_build
-        label: "{{ __quadlet_build.name }}"
-
-    - name: "QUADLET | Render user pods"
-      ansible.builtin.import_tasks: pod.yml
-
-    - name: "QUADLET | Render containers for service user"
-      ansible.builtin.include_tasks: container.yml
-      loop: "{{ __quadlet_user.containers | default([]) }}"
-      loop_control:
-        loop_var: __quadlet_container
-        label: "{{ __quadlet_container.name }}"
-
-    - name: "QUADLET | Ensure user unit directory exists"
-      become: true
-      become_user: "{{ __quadlet_user.name }}"
-      ansible.builtin.file:
-        path: "{{ __quadlet_service_user.home }}/.config/systemd/user"
-        mode: "0755"
-        state: directory
-
-    - name: "QUADLET | Render image rebuild timers"
-      become: true
-      become_user: "{{ __quadlet_user.name }}"
-      ansible.builtin.template:
-        src: build.timer.j2
-        dest: "{{ __quadlet_service_user.home }}/.config/systemd/user/{{ __quadlet_build.name }}-build.timer"
-        mode: "0644"
-      loop: "{{ __quadlet_user.builds | default([]) }}"
-      loop_control:
-        loop_var: __quadlet_build
-        label: "{{ __quadlet_build.name }}"
-      notify: "reload user manager"
-      register: __quadlet_build_timers
-
-    - name: "QUADLET | Render Podman image prune units"
-      become: true
-      become_user: "{{ __quadlet_user.name }}"
-      ansible.builtin.template:
-        src: "{{ __quadlet_prune_unit }}.j2"
-        dest: "{{ __quadlet_service_user.home }}/.config/systemd/user/{{ __quadlet_prune_unit }}"
-        mode: "0644"
-      loop:
-        - podman-image-prune.service
-        - podman-image-prune.timer
-      loop_control:
-        loop_var: __quadlet_prune_unit
-      notify: "reload user manager"
-      register: __quadlet_prune_units
-
-- name: "user | Render scheduled job units"
-  vars:
-    __quadlet_unit_dir: "{{ __quadlet_user.home | default('/var/lib/' ~ __quadlet_user.name) }}/.config/systemd/user"
-  # A simulated new account has no UID or user manager. Preview its files as the login user.
-  notify: "{{ ['reload user manager'] if __quadlet_service_user.uid is defined else [] }}"
+- name: user | Apply runtime configuration
+  when: __quadlet_service_user.uid is defined
   block:
-    - name: "user | Render container job services"
-      become: "{{ __quadlet_service_user.uid is defined }}"
+    - name: user | Manage rootless Podman secrets
+      become: true
       become_user: "{{ __quadlet_user.name }}"
-      ansible.builtin.template:
-        src: job.service.j2
-        dest: "{{ __quadlet_unit_dir }}/{{ __quadlet_job.unit }}.service"
-        mode: "0644"
-        backup: "{{ quadlet_backup }}"
-      loop: "{{ __quadlet_jobs }}"
-      loop_control:
-        loop_var: __quadlet_job
-        label: "{{ __quadlet_job.unit }}.service"
+      quadlet_secrets:
+        secrets: "{{ __quadlet_user | quadlet_secret_inputs }}"
+      environment: "{{ __quadlet_user_systemd_env }}"
+      register: __quadlet_secret_batch
+      no_log: true
+      notify: restart user services
 
-    - name: "user | Render container job timers"
-      become: "{{ __quadlet_service_user.uid is defined }}"
-      become_user: "{{ __quadlet_user.name }}"
-      ansible.builtin.template:
-        src: job.timer.j2
-        dest: "{{ __quadlet_unit_dir }}/{{ __quadlet_job.unit }}.timer"
-        mode: "0644"
-        backup: "{{ quadlet_backup }}"
-      loop: "{{ __quadlet_jobs }}"
-      loop_control:
-        loop_var: __quadlet_job
-        label: "{{ __quadlet_job.unit }}.timer"
-      register: __quadlet_job_timers
+    - name: user | Report changed resources and notify the affected handlers
+      ansible.builtin.debug:
+        msg:
+          files: "{{ __quadlet_files.paths }}"
+          secrets: "{{ __quadlet_secret_batch.names }}"
+      when: __quadlet_files.paths | length > 0 or __quadlet_secret_batch.names | length > 0
+      changed_when: true
+      notify: "{{ __quadlet_files.effects }}"
 
-- name: "user | Apply service user runtime state"
-  when: not ansible_check_mode or __quadlet_service_user.uid is defined
-  block:
-    - name: "QUADLET | Apply user service changes"
+    - name: user | Apply service user changes
       ansible.builtin.meta: flush_handlers
 
-    - name: "QUADLET | Manage user services"
+    - name: user | Manage user services
       ansible.builtin.import_tasks: service.yml

@@ -2,103 +2,50 @@
 # role: quadlet
 # file: tasks/assert.yml
 
-- name: "assert | Validate job unit names and arguments"
+- name: assert | Validate user resource relationships
   ansible.builtin.assert:
-    that:
-      - __quadlet_job.name is match('^[A-Za-z0-9:_.-]+\Z')
-      - __quadlet_job.unit is match('^[A-Za-z0-9:_.-]{1,247}\Z')
-      - __quadlet_jobs | selectattr('unit', 'equalto', __quadlet_job.unit) | list | length == 1
-      - __quadlet_job.unit not in __quadlet_other_units
-      - __quadlet_job.command is not string and __quadlet_job.command | length > 0
-      - __quadlet_job.command | select('string') | list == __quadlet_job.command
-      - __quadlet_job.command[0] | length > 0
-      - __quadlet_job.command | select('search', '\x00') | list | length == 0
-      - __quadlet_job.on_calendar | default('daily') is not search('[\r\n\x00]')
+    that: not __quadlet_error
+    fail_msg: "{{ __quadlet_user.name }}: {{ __quadlet_error }}"
     quiet: true
-    fail_msg: >-
-      Invalid jobs[] entry {{ __quadlet_job.unit }}: check the failed property above.
-      Unit names must be valid and unique among this user's managed units; command must start with an executable.
   vars:
-    __quadlet_other_units: >-
-      {{ ['podman-auto-update', 'podman-image-prune']
-         + (__quadlet_user.containers | default([]) | map(attribute='name') | list)
-         + (__quadlet_user.builds | default([]) | map(attribute='name') | map('regex_replace', '$', '-build') | list)
-         + (__quadlet_user.pods | default([]) | selectattr('service_name', 'defined') | map(attribute='service_name') | list)
-         + (__quadlet_user.pods | default([]) | rejectattr('service_name', 'defined') | map(attribute='name') | map('regex_replace', '$', '-pod') | list) }}
-  loop: "{{ __quadlet_jobs }}"
-  loop_control:
-    loop_var: __quadlet_job
-    label: "{{ __quadlet_job.unit }}"
+    __quadlet_error: >-
+      {{ __quadlet_user | quadlet_error(quadlet_autoupdate, __quadlet_reserved_container_options,
+         __quadlet_reserved_pod_options, __quadlet_reserved_service_options) }}
 
-- name: "assert | Validate job on_calendar with the target systemd parser"
-  ansible.builtin.command:
-    argv: [systemd-analyze, calendar, --, "{{ __quadlet_calendar }}"]
-    expand_argument_vars: false
-  check_mode: false
-  changed_when: false
-  register: __quadlet_calendar_check
-  failed_when: __quadlet_calendar_check.rc != 0
-  loop: "{{ __quadlet_jobs | selectattr('on_calendar', 'defined') | map(attribute='on_calendar') | unique(case_sensitive=true) }}"
-  loop_control:
-    loop_var: __quadlet_calendar
+- name: assert | Check secrets without logging inputs
+  vars:
+    __quadlet_error: "{{ __quadlet_user | quadlet_secret_error }}"
+  block:
+    - name: assert | Validate separation of environment and secrets
+      ansible.builtin.assert:
+        that: not __quadlet_error
+        fail_msg: "{{ __quadlet_error }}"
+        quiet: true
+      no_log: true
+  rescue:
+    - name: assert | Identify the conflicting secret by name only
+      ansible.builtin.fail:
+        msg: >-
+          {{ __quadlet_user.name }}: {{ ansible_failed_result.msg if ansible_failed_result.assertion is defined
+             else 'Could not validate secrets' }}
 
-- name: "QUADLET | Validate build names and Containerfile paths"
-  ansible.builtin.assert:
-    that:
-      - __quadlet_build.name is match('^[a-z0-9]+(?:(?:[._]|__|-+)[a-z0-9]+)*\Z')
-      - __quadlet_build.containerfile is match('^/[^\r\n\x00]+\Z')
-    fail_msg: >-
-      Build {{ __quadlet_build.name }}: builds[].name must be a lowercase image name without
-      slashes or whitespace; builds[].containerfile must be an absolute path without line breaks or NUL bytes.
-    quiet: true
-  loop: "{{ __quadlet_user.builds | default([]) }}"
-  loop_control:
-    loop_var: __quadlet_build
-    label: "{{ __quadlet_build.name }}"
-
-- name: "QUADLET | Validate Quadlet file names"
-  ansible.builtin.assert:
-    that:
-      - __quadlet_name not in ['', '.', '..']
-      - __quadlet_name == (__quadlet_name | basename)
-    fail_msg: "Quadlet names must be non-empty file names, not paths."
-    quiet: true
-  loop: >-
-    {{
-      ((__quadlet_user.pods | default([])) + (__quadlet_user.containers | default([])))
-      | map(attribute='name')
-    }}
-  loop_control:
-    loop_var: __quadlet_name
-    label: "{{ __quadlet_name }}"
-
-- name: "QUADLET | Validate pod install options"
-  ansible.builtin.assert:
-    that:
-      - >-
-        __quadlet_pod.enabled | default(true) | bool
-        or 'WantedBy' not in (__quadlet_pod.install_options | default({}))
-    quiet: true
-    fail_msg: >-
-      quadlet_users[].pods[].install_options.WantedBy cannot be set when enabled is false.
-  loop: "{{ __quadlet_user.pods | default([]) }}"
-  loop_control:
-    loop_var: __quadlet_pod
-    label: "{{ __quadlet_pod.name }}"
-
-- name: "QUADLET | Validate reserved pod option keys"
-  ansible.builtin.assert:
-    that:
-      - >-
-        not (__quadlet_reserved_pod_options
-        | intersect(__quadlet_pod.pod_options | default({}) | list))
-      - >-
-        not (__quadlet_reserved_service_options
-        | intersect(__quadlet_pod.service_options | default({}) | list))
-    quiet: true
-    fail_msg: >-
-      Pod option maps cannot redefine a single-value key managed directly by the role.
-  loop: "{{ __quadlet_user.pods | default([]) }}"
-  loop_control:
-    loop_var: __quadlet_pod
-    label: "{{ __quadlet_pod.name }}"
+- name: assert | Check explicit job schedules
+  vars:
+    __quadlet_scheduled_jobs: "{{ __quadlet_jobs | selectattr('on_calendar', 'defined') | list }}"
+  when: __quadlet_scheduled_jobs | length > 0
+  block:
+    - name: assert | Validate job calendars on the target
+      ansible.builtin.command:
+        argv: "{{ ['systemd-analyze', 'calendar', '--'] + (__quadlet_scheduled_jobs | map(attribute='on_calendar') | unique(case_sensitive=true)) }}"
+        expand_argument_vars: false
+      changed_when: false
+      check_mode: false
+      register: __quadlet_calendar_check
+  rescue:
+    - name: assert | Identify jobs with rejected calendar expressions
+      ansible.builtin.fail:
+        msg: >-
+          {{ __quadlet_user.name }}: jobs[].on_calendar:
+          {{ __quadlet_calendar_check.stderr }}
+          ({{ __quadlet_scheduled_jobs | selectattr('on_calendar', 'in', __quadlet_calendar_check.stderr)
+              | map(attribute='unit') | join(', ') }})

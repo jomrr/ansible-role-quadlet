@@ -5,39 +5,27 @@
 - name: "QUADLET | Apply deployment under strict start limits"
   ansible.builtin.include_role:
     name: "{{ lookup('ansible.builtin.env', 'MOLECULE_PROJECT_DIRECTORY') }}"
-  when: __quadlet_restart_case.revision > 1
+  when: __quadlet_restart_case.starts > 1
   vars:
     quadlet_prune_timer: "{{ __quadlet_restart_case.prune_timer }}"
     quadlet_users:
       - "{{ __quadlet_restart_test_user }}"
 
-- name: "QUADLET | Read image prune timer state after deployment"
-  become: true
-  become_user: quadlet_restart
-  ansible.builtin.command:
-    argv:
-      - systemctl
-      - --user
-      - show
-      - podman-image-prune.timer
-      - --property=ActiveState,UnitFileState
-  environment:
-    XDG_RUNTIME_DIR: /run/user/902
-    DBUS_SESSION_BUS_ADDRESS: unix:path=/run/user/902/bus
-  changed_when: false
-  register: __quadlet_prune_timer_status
-
-- name: "QUADLET | Assert image prune timer follows the requested state"
+- name: Assert only the selected resource changed in this deployment
   ansible.builtin.assert:
     that:
-      - >-
-        ('ActiveState=' ~ (__quadlet_restart_case.prune_timer | ternary('active', 'inactive')))
-        in __quadlet_prune_timer_status.stdout_lines
-      - >-
-        ('UnitFileState=' ~ (__quadlet_restart_case.prune_timer | ternary('enabled', 'disabled')))
-        in __quadlet_prune_timer_status.stdout_lines
-    quiet: true
-    fail_msg: "Unexpected timer state for quadlet_prune_timer={{ __quadlet_restart_case.prune_timer }}."
+      - __quadlet_files.paths == __quadlet_restart_case.paths | default([])
+      - __quadlet_secret_batch.names == __quadlet_restart_case.names | default([])
+  when: __quadlet_restart_case.starts > 1
+
+- name: Verify the prune timer after deployment
+  ansible.builtin.import_tasks: timer-states.yml
+  vars:
+    __quadlet_timer_user: quadlet_restart
+    __quadlet_timer_uid: 902
+    __quadlet_expected_timers:
+      - name: podman-image-prune.timer
+        enabled: "{{ __quadlet_restart_case.prune_timer }}"
 
 - name: "QUADLET | Read service start counts"
   become: true

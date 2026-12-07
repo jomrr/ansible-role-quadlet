@@ -36,7 +36,7 @@ provisioner:
               service_name: "restart-test-group"
               state: "{{ __quadlet_restart_case.pod_state | default('started') }}"
               unit_options:
-                Description: "Restart test revision {{ __quadlet_restart_case.revision | default(1) }}"
+                Description: "Restart test revision {{ __quadlet_restart_case.pod_revision | default(1) }}"
           containers:
             - name: "restart-test-member"
               pod: "restart-test"
@@ -59,7 +59,10 @@ provisioner:
             - name: "restart-test-standalone"
               image: "localhost/restart-test:unused"
               environment_file: "/srv/containers/restart-test-standalone/env/container.env"
-              secrets: []
+              environment: "{{ __quadlet_restart_case.environment | default({}) }}"
+              secrets:
+                - name: "restart-probe"
+                  value_file: "{{ __quadlet_restart_case.secret_file | default('/etc/os-release') }}"
         quadlet_users:
           - name: "quadlet_vikunja"
             uid: 901

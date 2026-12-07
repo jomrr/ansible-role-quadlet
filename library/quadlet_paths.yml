@@ -1,0 +1,104 @@
+---
+# role: quadlet
+# file: library/quadlet_paths.yml
+
+DOCUMENTATION:
+  module: quadlet_paths
+  short_description: Converge a batch of Quadlet directories or non-secret files
+  description:
+    - Converge a batch of Quadlet directories or non-secret files.
+  author: Jonas Mauer
+  attributes:
+    check_mode:
+      support: full
+    diff_mode:
+      support: partial
+      details: Only non-secret files return content and permission differences.
+  options:
+    user:
+      description: Service account to assume permanently before accessing its private paths.
+      type: str
+    directories:
+      description: Directories to prepare, mutually exclusive with files.
+      type: list
+      elements: dict
+      suboptions:
+        path:
+          description: Destination path.
+          type: path
+        mode:
+          description: Octal permission bits.
+          type: str
+        owner:
+          description: Optional enforced owner.
+          type: str
+        group:
+          description: Optional enforced group.
+          type: str
+        user_scope:
+          description: Access after switching to the service account.
+          type: bool
+        create_only:
+          description: Do not touch existing data directories.
+          type: bool
+    files:
+      description: Rendered non-secret files, mutually exclusive with directories.
+      type: list
+      elements: dict
+      suboptions:
+        path:
+          description: Destination path.
+          type: path
+        mode:
+          description: Octal permission bits.
+          type: str
+        owner:
+          description: Optional enforced owner.
+          type: str
+        group:
+          description: Optional enforced group.
+          type: str
+        user_scope:
+          description: Access after switching to the service account.
+          type: bool
+        content:
+          description: Exact file contents.
+          type: str
+        backup:
+          description: Back up changed contents.
+          type: bool
+        validate:
+          description: Validate the candidate using Podman before replacement.
+          type: bool
+        effects:
+          description: Handler effects for this changed path.
+          type: list
+          elements: str
+        pending:
+          description: Unit or timer group affected by an uninstalled preview.
+          type: str
+EXAMPLES: |-
+  - name: Converge a batch of Quadlet directories or non-secret files
+    quadlet_paths:
+      directories: [{path: /srv/quadlet, owner: root, group: root, mode: '0755'}]
+RETURN:
+  results:
+    description: Per-path change flags and optional backup_file.
+    type: list
+    elements: dict
+    returned: always
+  paths:
+    description: Changed paths.
+    type: list
+    elements: str
+    returned: always
+  effects:
+    description: Handler effects of changed files.
+    type: list
+    elements: str
+    returned: always
+  pending:
+    description: Changed unit names or timer group identifiers.
+    type: list
+    elements: str
+    returned: always

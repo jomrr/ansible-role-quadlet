@@ -4,9 +4,11 @@
 
 - name: "QUADLET | Validate service user configuration"
   ansible.builtin.include_tasks: assert.yml
-  loop: "{{ quadlet_users }}"
+  vars:
+    __quadlet_user: "{{ quadlet_users[__quadlet_index] }}"
+  loop: "{{ range(quadlet_users | length) | list }}"
   loop_control:
-    loop_var: __quadlet_user
+    loop_var: __quadlet_index
     label: "{{ __quadlet_user.name }}"
 
 - name: "QUADLET | Load platform packages"
@@ -28,7 +30,9 @@
 
 - name: "QUADLET | Manage service users"
   ansible.builtin.include_tasks: user.yml
-  loop: "{{ quadlet_users }}"
+  vars:
+    __quadlet_user: "{{ quadlet_users[__quadlet_index] }}"
+  loop: "{{ range(quadlet_users | length) | list }}"
   loop_control:
-    loop_var: __quadlet_user
+    loop_var: __quadlet_index
     label: "{{ __quadlet_user.name }}"

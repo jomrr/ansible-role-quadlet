@@ -6,9 +6,27 @@
 - name: "QUADLET | Verify baseline and changed deployments"
   ansible.builtin.include_tasks: restart-case.yml
   loop:
-    - { revision: 1, starts: 1, pod_starts: 1, prune_timer: true }
-    - { revision: 2, starts: 2, pod_starts: 2, prune_timer: false }
-    - { revision: 3, starts: 3, pod_starts: 2, pod_state: created, prune_timer: true }
+    - { starts: 1, pod_starts: 1, prune_timer: true }
+    - starts: 2
+      pod_starts: 2
+      prune_timer: false
+      pod_revision: 2
+      paths: [/etc/containers/systemd/users/902/restart-test.pod]
+    - starts: 3
+      pod_starts: 2
+      prune_timer: true
+      pod_revision: 2
+      pod_state: created
+      environment: {MODE: test}
+      paths: [/srv/containers/restart-test-standalone/env/container.env]
+    - starts: 4
+      pod_starts: 2
+      prune_timer: true
+      pod_revision: 2
+      pod_state: created
+      environment: {MODE: test}
+      secret_file: /etc/hostname
+      names: [restart-probe]
   loop_control:
     loop_var: __quadlet_restart_case
     label: "{{ __quadlet_restart_case }}"

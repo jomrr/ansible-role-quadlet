@@ -27,3 +27,44 @@ repos:
       - id: detect-private-key
       - id: end-of-file-fixer
       - id: trailing-whitespace
+  - repo: local
+    hooks:
+      - id: ruff
+        name: ruff
+        entry: ruff check library filter_plugins
+        language: python
+        additional_dependencies:
+          - ansible-core==2.22.*
+          - mypy
+          - ruff
+          - pylint
+        pass_filenames: false
+        types:
+          - python
+        always_run: true
+      - id: mypy
+        name: mypy
+        entry: mypy --follow-untyped-imports library filter_plugins
+        language: python
+        additional_dependencies:
+          - ansible-core==2.22.*
+          - mypy
+          - ruff
+          - pylint
+        pass_filenames: false
+        types:
+          - python
+        always_run: true
+      - id: pylint
+        name: pylint
+        entry: pylint library filter_plugins
+        language: python
+        additional_dependencies:
+          - ansible-core==2.22.*
+          - mypy
+          - ruff
+          - pylint
+        pass_filenames: false
+        types:
+          - python
+        always_run: true

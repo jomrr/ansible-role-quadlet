@@ -192,8 +192,10 @@ quadlet_users: []
 
 ## Check Mode
 
-File, template, group, package, and systemd tasks follow the check-mode
-behavior of their underlying Ansible modules. Initial service-user
+Directories, files, Podman secrets and unit states are compared in batches
+per service user. Check mode reports the affected paths or names without
+writing files, changing secrets or starting units. Use `--diff` to see each
+changed non-secret file; secret contents are never printed. Initial service-user
 creation uses `useradd` because `ansible.builtin.user` cannot request
 subordinate IDs for system accounts.
 
@@ -204,8 +206,9 @@ Other user-dependent tasks are skipped: the user module does not return
 a UID for a simulated creation, even when `uid` is explicitly configured.
 Existing service users continue through
 the user-dependent tasks in check mode, including in mixed user lists.
-Timer state checks are skipped when their unit files would change; check
-mode cannot load units that it has only predicted creating or updating.
+Units whose Quadlets would change cannot be loaded from a preview. Changed
+build timers and prune units defer their timer groups; a changed job timer
+defers only that timer.
 
 ## Service Behavior
 
@@ -213,7 +216,12 @@ Generated container services are user services named `<name>.service` from
 `<name>.container`. Generated pod services default to `<name>-pod.service`
 from `<name>.pod`, unless the pod sets `service_name`. Build Quadlets generate
 `<name>-build.service`. The role renders every build, pod, container and
-timer for a service user before reloading the user manager once.
+timer for a service user before reloading the user manager once if needed.
+It applies pod states before container states. Resources requested as
+`created` are written without starting or stopping their services.
+Timer enablement does not trigger additional manager reloads. Use
+`systemctl --user is-enabled <timer>` for the installed state and
+`is-active` for the running state; `show -p UnitFileState` can be cached.
 Changed Quadlets, managed Containerfiles, EnvironmentFiles, and managed secrets
 restart services
 whose requested state is `started` for the affected service user.

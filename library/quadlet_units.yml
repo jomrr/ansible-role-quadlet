@@ -1,0 +1,47 @@
+---
+# role: quadlet
+# file: library/quadlet_units.yml
+
+DOCUMENTATION:
+  module: quadlet_units
+  short_description: Apply ordered systemd user unit operations
+  description:
+    - Apply ordered systemd user unit operations.
+  author: Jonas Mauer
+  attributes:
+    check_mode:
+      support: full
+    diff_mode:
+      support: none
+  options:
+    operation:
+      description: Manage desired states, reset start limits or restart the named units.
+      type: str
+    names:
+      description: Ordered unit names for reset or restart.
+      type: list
+      elements: str
+    units:
+      description: Ordered desired states for manage.
+      type: list
+      elements: dict
+      suboptions:
+        name:
+          description: Complete systemd unit name.
+          type: str
+        enabled:
+          description: Optional requested enablement.
+          type: bool
+        state:
+          description: Requested runtime state.
+          type: str
+EXAMPLES: |-
+  - name: Apply ordered systemd user unit operations
+    quadlet_units:
+      units: [{name: app.timer, state: started, enabled: true}]
+RETURN:
+  results:
+    description: Per-unit outcomes.
+    type: list
+    elements: dict
+    returned: always

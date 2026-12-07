@@ -1,0 +1,24 @@
+---
+# role: quadlet
+# file: molecule/resources/tasks/timer-states.yml
+
+- name: Check both the running timer and its persistent activation
+  become: true
+  become_user: "{{ __quadlet_timer_user }}"
+  # The builtin compares persistent enablement with is-enabled, not cached UnitFileState.
+  ansible.builtin.systemd_service:
+    scope: user
+    name: "{{ item.name }}"
+    enabled: "{{ item.enabled }}"
+    state: "{{ 'started' if item.enabled else 'stopped' }}"
+  check_mode: true
+  environment:
+    XDG_RUNTIME_DIR: "/run/user/{{ __quadlet_timer_uid }}"
+    DBUS_SESSION_BUS_ADDRESS: "unix:path=/run/user/{{ __quadlet_timer_uid }}/bus"
+  register: __quadlet_timer_state
+  failed_when: >-
+    __quadlet_timer_state is failed or __quadlet_timer_state is changed or
+    __quadlet_timer_state.status.ActiveState != ('active' if item.enabled else 'inactive')
+  loop: "{{ __quadlet_expected_timers }}"
+  loop_control:
+    label: "{{ item.name }}"

@@ -230,46 +230,15 @@
       loop_control:
         label: "{{ item.item }}"
 
-    - name: "QUADLET | Read user timer states"
-      become: true
-      become_user: quadlet_vikunja
-      ansible.builtin.command:
-        argv:
-          - systemctl
-          - --user
-          - show
-          - "{{ __quadlet_timer.name }}"
-          - --property=ActiveState,UnitFileState
-      environment:
-        XDG_RUNTIME_DIR: /run/user/901
-        DBUS_SESSION_BUS_ADDRESS: unix:path=/run/user/901/bus
-      changed_when: false
-      register: __quadlet_timer_status
-      loop:
-        - name: podman-auto-update.timer
-          active: inactive
-          enabled: disabled
-        - name: vaultwarden-build.timer
-          active: active
-          enabled: enabled
-        - name: eurooffice-logrotate.timer
-          active: active
-          enabled: enabled
-      loop_control:
-        loop_var: __quadlet_timer
-        label: "{{ __quadlet_timer.name }}"
-
-    - name: "QUADLET | Assert requested user timer states"
-      ansible.builtin.assert:
-        that:
-          - "'ActiveState=' ~ __quadlet_result.__quadlet_timer.active in __quadlet_result.stdout_lines"
-          - "'UnitFileState=' ~ __quadlet_result.__quadlet_timer.enabled in __quadlet_result.stdout_lines"
-        quiet: true
-        fail_msg: "Unexpected state for {{ __quadlet_result.__quadlet_timer.name }}"
-      loop: "{{ __quadlet_timer_status.results }}"
-      loop_control:
-        loop_var: __quadlet_result
-        label: "{{ __quadlet_result.__quadlet_timer.name }}"
+    - name: Verify requested user timer states
+      ansible.builtin.import_tasks: ../tasks/timer-states.yml
+      vars:
+        __quadlet_timer_user: quadlet_vikunja
+        __quadlet_timer_uid: 901
+        __quadlet_expected_timers:
+          - {name: podman-auto-update.timer, enabled: false}
+          - {name: vaultwarden-build.timer, enabled: true}
+          - {name: eurooffice-logrotate.timer, enabled: true}
 
     - name: "QUADLET | Verify initial image build and rebuild"
       ansible.builtin.include_tasks: ../tasks/build-case.yml
